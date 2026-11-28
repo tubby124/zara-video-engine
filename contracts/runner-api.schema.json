@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zara.hasansharif.ca/contracts/runner-api.schema.json",
+  "title": "Zara Video Engine Runner API",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["claim_response", "heartbeat_request", "complete_request", "fail_request"],
+  "properties": {
+    "claim_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "storyboard", "style_profile", "video_upload_url", "cover_upload_url", "contact_sheet_upload_url"],
+      "properties": {
+        "job_id": { "type": "string", "pattern": "^vjob_[A-Za-z0-9_-]+$" },
+        "storyboard": { "$ref": "storyboard.schema.json" },
+        "style_profile": { "$ref": "style-profile.schema.json" },
+        "video_upload_url": { "type": "string", "format": "uri" },
+        "cover_upload_url": { "type": "string", "format": "uri" },
+        "contact_sheet_upload_url": { "type": "string", "format": "uri" }
+      }
+    },
+    "heartbeat_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "progress"],
+      "properties": {
+        "state": { "type": "string", "enum": ["claimed", "voicing", "rendering", "uploading"] },
+        "progress": { "type": "integer", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "complete_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asset_upload_id",
+        "cover_upload_id",
+        "cover_timestamp_ms",
+        "frame0_clean",
+        "contact_sheet_upload_id",
+        "duration_s",
+        "bytes"
+      ],
+      "properties": {
+        "asset_upload_id": { "type": "string", "minLength": 1 },
+        "cover_upload_id": { "type": "string", "minLength": 1 },
+        "cover_timestamp_ms": { "type": "integer", "minimum": 0 },
+        "frame0_clean": { "type": "boolean", "const": true },
+        "contact_sheet_upload_id": { "type": "string", "minLength": 1 },
+        "duration_s": { "type": "number", "exclusiveMinimum": 0 },
+        "bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "fail_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 }
+      }
+    }
+  }
+}

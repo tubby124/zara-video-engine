@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zara.hasansharif.ca/contracts/style-profile.schema.json",
+  "title": "Zara Video Engine Style Profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["style_id", "theme", "colors", "fonts", "captions", "grade", "safe_zones", "cover_style"],
+  "properties": {
+    "style_id": { "type": "string", "minLength": 1 },
+    "theme": { "type": "string", "minLength": 1 },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accent", "accent2", "accent3", "ink", "paper"],
+      "properties": {
+        "accent": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "accent2": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "accent3": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "ink": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "paper": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+      }
+    },
+    "fonts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["display", "text"],
+      "properties": {
+        "display": { "type": "string", "minLength": 1 },
+        "text": { "type": "string", "minLength": 1 }
+      }
+    },
+    "captions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["style", "font", "weight", "color", "highlight_color"],
+      "properties": {
+        "style": { "type": "string", "minLength": 1 },
+        "font": { "type": "string", "minLength": 1 },
+        "weight": { "type": "integer", "minimum": 100, "maximum": 900 },
+        "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "highlight_color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "background_box": { "type": "boolean" }
+      }
+    },
+    "grade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contrast", "saturation"],
+      "properties": {
+        "contrast": { "type": "number", "minimum": 0.5, "maximum": 2.0 },
+        "saturation": { "type": "number", "minimum": 0.5, "maximum": 2.0 }
+      }
+    },
+    "logo_asset_id": { "type": ["string", "null"] },
+    "safe_zones": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["top_px", "bottom_px", "left_px", "right_px", "cover_center_4x5"],
+      "properties": {
+        "top_px": { "type": "integer", "minimum": 0 },
+        "bottom_px": { "type": "integer", "minimum": 0 },
+        "left_px": { "type": "integer", "minimum": 0 },
+        "right_px": { "type": "integer", "minimum": 0 },
+        "cover_center_4x5": { "type": "boolean", "const": true }
+      }
+    },
+    "cover_style": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frame_style", "title_position", "badge_style"],
+      "properties": {
+        "frame_style": { "type": "string", "enum": ["hook_card", "hero_frame", "custom_asset"] },
+        "title_position": { "type": "string", "enum": ["center", "upper_center"] },
+        "badge_style": { "type": "string", "enum": ["bold_pill", "clean_bar", "minimal"] }
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "storyboard_id": "sb_bad_caption",
+  "business_id": "3a08be3b-9e34-4c10-ab4b-a79ddbc2b544",
+  "version": 1,
+  "hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "mode": "faceless",
+  "platform": "instagram_reel",
+  "target_platforms": ["instagram"],
+  "aspect": "9:16",
+  "target_seconds": 30,
+  "style_id": "preset:realtor-trust",
+  "voice": { "provider": "kokoro", "voice_id": "am_onyx", "draft": true },
+  "footage_ids": [],
+  "cover": {
+    "title": "Test Cover",
+    "frame_style": "hook_card",
+    "safe_zone": "center_4x5_in_9x16",
+    "timestamp_ms": 0
+  },
+  "caption": "I asked Claude Opus 5.5 for advice. (AI-written lines, shared for fun.)",
+  "hashtags": ["#YXE"],
+  "cta": "DM me.",
+  "caption_rules": {
+    "ban_phrases": ["shared for fun", "AI-written lines", "Claude Opus 5.5"],
+    "allow_compliance_disclaimer": true
+  },
+  "scenes": [
+    {
+      "n": 1,
+      "script": "Hello Saskatoon.",
+      "on_screen_text": "Hello",
+      "visual": "hook_title_card",
+      "seconds": 5.0,
+      "note": null,
+      "status": "ok"
+    }
+  ],
+  "compliance": { "claims_sourced": true, "disclaimer": "" }
+}

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zara.hasansharif.ca/contracts/job-state.schema.json",
+  "title": "Zara Video Engine Job State",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "job_id",
+    "business_id",
+    "storyboard_id",
+    "storyboard_version",
+    "storyboard_hash",
+    "idempotency_key",
+    "status",
+    "attempt",
+    "max_attempts",
+    "heartbeat_interval_s",
+    "lease_ttl_s"
+  ],
+  "properties": {
+    "job_id": { "type": "string", "pattern": "^vjob_[A-Za-z0-9_-]+$" },
+    "business_id": { "type": "string", "minLength": 1 },
+    "storyboard_id": { "type": "string", "pattern": "^sb_[A-Za-z0-9_-]+$" },
+    "storyboard_version": { "type": "integer", "minimum": 1 },
+    "storyboard_hash": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "idempotency_key": { "type": "string", "pattern": "^sb_[A-Za-z0-9_-]+:[0-9]+$" },
+    "status": {
+      "type": "string",
+      "enum": ["queued", "claimed", "voicing", "rendering", "uploading", "done", "failed", "cancelled"]
+    },
+    "attempt": { "type": "integer", "minimum": 0, "maximum": 2 },
+    "max_attempts": { "type": "integer", "const": 2 },
+    "heartbeat_interval_s": { "type": "integer", "const": 30 },
+    "lease_ttl_s": { "type": "integer", "const": 300 },
+    "lease_expires_at": { "type": ["string", "null"] },
+    "output_asset_id": { "type": ["string", "null"] },
+    "cover_asset_id": { "type": ["string", "null"] },
+    "cover_timestamp_ms": { "type": ["integer", "null"], "minimum": 0 }
+  }
+}

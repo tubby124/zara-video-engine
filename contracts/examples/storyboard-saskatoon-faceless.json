@@ -1,0 +1,74 @@
+{
+  "storyboard_id": "sb_saskatoon_closing_costs_01",
+  "business_id": "3a08be3b-9e34-4c10-ab4b-a79ddbc2b544",
+  "version": 1,
+  "hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "mode": "faceless",
+  "platform": "instagram_reel",
+  "target_platforms": ["instagram", "facebook", "tiktok", "youtube", "linkedin", "pinterest"],
+  "aspect": "9:16",
+  "target_seconds": 30,
+  "style_id": "preset:realtor-trust",
+  "voice": {
+    "provider": "kokoro",
+    "voice_id": "am_onyx",
+    "draft": true
+  },
+  "footage_ids": [],
+  "cover": {
+    "title": "Saskatoon Closing Costs",
+    "subtitle": "3 numbers first-time buyers miss",
+    "frame_style": "hook_card",
+    "safe_zone": "center_4x5_in_9x16",
+    "timestamp_ms": 0
+  },
+  "caption": "Buying your first home in Saskatoon? Budget for these 3 closing costs before possession day so there are zero surprises. Save this checklist for your offer review. Hasan Sharif, REALTOR | eXp Realty.",
+  "hashtags": ["#SaskatoonRealEstate", "#YXE", "#FirstTimeHomeBuyer", "#SaskatchewanHomes"],
+  "cta": "Comment CHECKLIST and I will send my Saskatoon buyer closing sheet.",
+  "caption_rules": {
+    "ban_phrases": ["shared for fun", "AI-written lines", "Claude Opus 5.5"],
+    "allow_compliance_disclaimer": true
+  },
+  "scenes": [
+    {
+      "n": 1,
+      "script": "Buying in Saskatoon? Most first-time buyers budget the down payment and forget three closing costs.",
+      "on_screen_text": "3 Saskatoon Closing Costs Buyers Miss",
+      "visual": "hook_title_card",
+      "seconds": 6.0,
+      "note": null,
+      "status": "ok"
+    },
+    {
+      "n": 2,
+      "script": "First, legal fees and title transfer registration in Saskatchewan.",
+      "on_screen_text": "1. Legal & Title Transfer",
+      "visual": "stat_callout",
+      "seconds": 8.0,
+      "note": null,
+      "status": "ok"
+    },
+    {
+      "n": 3,
+      "script": "Second, property tax adjustments and utility hookups. Third, your home inspection and appraisal.",
+      "on_screen_text": "2. Tax Adjustments · 3. Inspection",
+      "visual": "checklist_card",
+      "seconds": 10.0,
+      "note": null,
+      "status": "ok"
+    },
+    {
+      "n": 4,
+      "script": "Comment CHECKLIST and I will send you the exact Saskatoon buyer sheet.",
+      "on_screen_text": "Comment CHECKLIST",
+      "visual": "cta_end_card",
+      "seconds": 6.0,
+      "note": null,
+      "status": "ok"
+    }
+  ],
+  "compliance": {
+    "claims_sourced": true,
+    "disclaimer": "General Saskatchewan buyer guidance. Confirm exact legal and lender figures with your lawyer and mortgage broker."
+  }
+}

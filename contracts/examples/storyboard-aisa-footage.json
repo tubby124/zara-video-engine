@@ -1,0 +1,56 @@
+{
+  "storyboard_id": "sb_aisa_footage_edit_01",
+  "business_id": "e243557e-04e2-4628-b1f2-d17c82224804",
+  "version": 1,
+  "hash": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+  "mode": "footage",
+  "platform": "instagram_reel",
+  "target_platforms": ["instagram", "tiktok", "x", "youtube"],
+  "aspect": "9:16",
+  "target_seconds": 25,
+  "style_id": "preset:aisa-tech",
+  "voice": {
+    "provider": "kokoro",
+    "voice_id": "am_onyx",
+    "draft": true
+  },
+  "footage_ids": ["asset_raw_clip_01"],
+  "cover": {
+    "title": "Stop Clicking Buttons",
+    "subtitle": "Local render + auto cover",
+    "frame_style": "hero_frame",
+    "safe_zone": "center_4x5_in_9x16",
+    "timestamp_ms": 1200
+  },
+  "caption": "Built a local video pipeline that approves storyboards first, renders on my Mac for free, and attaches a real cover photo for every platform.",
+  "hashtags": ["#AIWorkflows", "#BuildInPublic", "#AISA"],
+  "cta": "Comment ENGINE for the repo link.",
+  "caption_rules": {
+    "ban_phrases": ["shared for fun", "AI-written lines", "Claude Opus 5.5"],
+    "allow_compliance_disclaimer": false
+  },
+  "scenes": [
+    {
+      "n": 1,
+      "script": "Here is the raw 60-second clip before our local video engine touches it.",
+      "on_screen_text": "RAW vs EDITED",
+      "visual": "raw_vs_edit",
+      "seconds": 12.0,
+      "note": null,
+      "status": "ok"
+    },
+    {
+      "n": 2,
+      "script": "One storyboard approval generates the cut, captions, and cover photo automatically.",
+      "on_screen_text": "One Approval -> MP4 + Cover",
+      "visual": "ai_prompt",
+      "seconds": 13.0,
+      "note": null,
+      "status": "ok"
+    }
+  ],
+  "compliance": {
+    "claims_sourced": true,
+    "disclaimer": ""
+  }
+}

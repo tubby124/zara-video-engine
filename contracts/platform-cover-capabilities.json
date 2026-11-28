@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "version": "1.0.0",
+  "platforms": {
+    "instagram": {
+      "videoCoverMode": "custom_image",
+      "required": true,
+      "mimeTypes": ["image/jpeg"],
+      "maxBytes": 2097152,
+      "safeZone": "center_4x5_in_9x16"
+    },
+    "facebook": {
+      "videoCoverMode": "custom_image",
+      "required": true,
+      "mimeTypes": ["image/jpeg"],
+      "maxBytes": 2097152,
+      "safeZone": "full_9x16"
+    },
+    "youtube": {
+      "videoCoverMode": "custom_image",
+      "required": true,
+      "mimeTypes": ["image/jpeg"],
+      "maxBytes": 2097152,
+      "safeZone": "full_16x9_or_9x16"
+    },
+    "linkedin": {
+      "videoCoverMode": "custom_image",
+      "required": true,
+      "mimeTypes": ["image/jpeg"],
+      "maxBytes": 2097152,
+      "safeZone": "full_frame"
+    },
+    "pinterest": {
+      "videoCoverMode": "custom_image",
+      "required": true,
+      "mimeTypes": ["image/jpeg"],
+      "maxBytes": 2097152,
+      "safeZone": "full_9x16"
+    },
+    "tiktok": {
+      "videoCoverMode": "timestamp_ms",
+      "required": true,
+      "frameSource": "engine_cover_timestamp_ms"
+    },
+    "x": {
+      "videoCoverMode": "frame0_clean",
+      "required": true,
+      "noBlackStart": true
+    },
+    "threads": {
+      "videoCoverMode": "frame0_clean",
+      "required": true,
+      "noBlackStart": true
+    },
+    "bluesky": {
+      "videoCoverMode": "frame0_clean",
+      "required": true,
+      "noBlackStart": true
+    }
+  }
+}
