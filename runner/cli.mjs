@@ -50,13 +50,14 @@ async function putFile(url, filePath, contentType) {
 export async function runOnce({
   serverUrl,
   token,
+  businessId,
   workRoot = join(tmpdir(), 'zara-runner'),
   heartbeatIntervalMs = 30_000,
   renderFn = renderStoryboard,
   logFn = console.log,
 }) {
   const base = serverUrl.replace(/\/$/, '');
-  const claimRes = await postJson(`${base}/runner/claim`, token, {});
+  const claimRes = await postJson(`${base}/runner/claim`, token, businessId ? { businessId } : {});
   if (claimRes.status === 204) {
     return { status: 'idle' };
   }
@@ -65,17 +66,20 @@ export async function runOnce({
   }
   const claim = await claimRes.json();
   const { job_id, storyboard, style_profile, video_upload_url, cover_upload_url, contact_sheet_upload_url } = claim;
+  const resolvedBusinessId = businessId || storyboard?.business_id;
 
   let currentState = 'claimed';
   let currentProgress = 5;
   const knownSecrets = [token];
   let elevenKey = null;
 
+  const withBiz = (payload) => (resolvedBusinessId ? { businessId: resolvedBusinessId, ...payload } : payload);
+
   const sendHeartbeat = async (state = currentState, progress = currentProgress) => {
     currentState = state;
     currentProgress = progress;
     try {
-      await postJson(`${base}/runner/jobs/${job_id}/heartbeat`, token, { state, progress });
+      await postJson(`${base}/runner/jobs/${job_id}/heartbeat`, token, withBiz({ state, progress }));
     } catch {
       // Heartbeat best-effort; lease expiry handles dead runners
     }
@@ -126,7 +130,7 @@ export async function runOnce({
       bytes: manifest.bytes,
     };
 
-    const completeRes = await postJson(`${base}/runner/jobs/${job_id}/complete`, token, completeBody);
+    const completeRes = await postJson(`${base}/runner/jobs/${job_id}/complete`, token, withBiz(completeBody));
     if (!completeRes.ok) {
       throw new Error(`Complete rejected (${completeRes.status})`);
     }
@@ -137,7 +141,7 @@ export async function runOnce({
     const safeMsg = scrubSecrets(err?.message || String(err), knownSecrets).slice(0, 1000);
     logFn(scrubSecrets(`Failed job ${job_id}: ${code} - ${safeMsg}`, knownSecrets));
     try {
-      await postJson(`${base}/runner/jobs/${job_id}/fail`, token, { code, message: safeMsg });
+      await postJson(`${base}/runner/jobs/${job_id}/fail`, token, withBiz({ code, message: safeMsg }));
     } catch {}
     return { status: 'failed', job_id, code, message: safeMsg };
   } finally {
@@ -160,11 +164,12 @@ async function main() {
   }
   const serverUrl = flags.server || process.env.ZARA_RUNNER_SERVER;
   const token = flags.token || process.env.ZARA_RUNNER_TOKEN;
+  const businessId = flags.business || process.env.ZARA_RUNNER_BUSINESS_ID;
   if (!serverUrl || !token) {
-    console.error('Usage: zara-runner --server <url> --token <bearer-token> [--once]');
+    console.error('Usage: zara-runner --server <url> --token <bearer-token> [--business <id>] [--once]');
     process.exit(1);
   }
-  const res = await runOnce({ serverUrl, token });
+  const res = await runOnce({ serverUrl, token, businessId });
   console.log(JSON.stringify(res));
 }
 
