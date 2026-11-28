@@ -232,3 +232,55 @@ test('runner scrubs API keys and bearer tokens from /fail messages and logs', as
     mock.server.close();
   }
 });
+
+test('runner overrides kokoro storyboard to elevenlabs when voiceId is provided and scrubs ELEVENLABS_API_KEY on failure', async () => {
+  const storyboard = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const styleProfile = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/realtor-trust.json'), 'utf8'));
+  const mock = createMockServer({ storyboard, styleProfile });
+  await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+
+  const fakeElKey = 'xi-secret-elevenlabs-987654321';
+  const prevElKey = process.env.ELEVENLABS_API_KEY;
+  try {
+    process.env.ELEVENLABS_API_KEY = fakeElKey;
+    const serverUrl = `http://127.0.0.1:${mock.server.address().port}`;
+    let seenVoice = null;
+    const okRes = await runOnce({
+      serverUrl,
+      token: 'tok_runner_override_1234',
+      voiceId: 'voice_clone_test',
+      heartbeatIntervalMs: 50,
+      renderFn: async (args) => {
+        seenVoice = args.storyboard.voice;
+        return stubRender(args);
+      },
+      logFn: () => {},
+    });
+    assert.equal(okRes.status, 'completed');
+    assert.deepEqual(seenVoice, { provider: 'elevenlabs', voice_id: 'voice_clone_test', draft: false });
+
+    // Also verify secret scrubbing when ElevenLabs render fails
+    mock.jobs[0].status = 'queued';
+    process.env.ELEVENLABS_API_KEY = fakeElKey;
+    const logs = [];
+    const failRes = await runOnce({
+      serverUrl,
+      token: 'tok_runner_override_1234',
+      voiceId: 'voice_clone_test',
+      heartbeatIntervalMs: 50,
+      renderFn: async () => {
+        throw new Error(`ElevenLabs error with key ${fakeElKey}`);
+      },
+      logFn: (m) => logs.push(m),
+    });
+    assert.equal(failRes.status, 'failed');
+    assert.equal(mock.failures[0].message.includes(fakeElKey), false);
+    for (const line of logs) {
+      assert.equal(line.includes(fakeElKey), false);
+    }
+  } finally {
+    if (prevElKey === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = prevElKey;
+    mock.server.close();
+  }
+});

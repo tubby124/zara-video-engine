@@ -8,6 +8,40 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { detectCapabilities } from './capabilities.mjs';
 
+function hexLuminance(hex) {
+  const clean = String(hex).replace('#', '');
+  const toLinear = (v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const r = toLinear(parseInt(clean.slice(0, 2), 16));
+  const g = toLinear(parseInt(clean.slice(2, 4), 16));
+  const b = toLinear(parseInt(clean.slice(4, 6), 16));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(hexA, hexB) {
+  const l1 = hexLuminance(hexA);
+  const l2 = hexLuminance(hexB);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function pickHighContrast(bgHex, candidates) {
+  let best = candidates[0];
+  let bestRatio = -1;
+  for (const cand of candidates) {
+    if (!cand) continue;
+    const ratio = contrastRatio(bgHex, cand);
+    if (ratio > bestRatio) {
+      bestRatio = ratio;
+      best = cand;
+    }
+  }
+  return best;
+}
+
 function hexToRgba(hex, alpha) {
   const clean = String(hex).replace('#', '');
   const r = parseInt(clean.slice(0, 2), 16);
@@ -47,9 +81,13 @@ function probeDuration(ffprobeBin, mediaPath) {
 export function buildCoverHtml({ storyboard, styleProfile }) {
   const c = styleProfile.colors;
   const f = styleProfile.fonts;
+  const cap = styleProfile.captions;
   const cover = storyboard.cover;
   const badgeRadius = styleProfile.cover_style.badge_style === 'bold_pill' ? '999px' : '14px';
   const badgeText = storyboard.platform.replace(/_/g, ' ').toUpperCase();
+  const textColor = pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]);
+  const badgeTextColor = pickHighContrast(c.accent, [c.ink, c.accent3, c.paper, cap.color]);
+  const subtitleColor = pickHighContrast(c.paper, [cap.highlight_color, textColor]);
 
   return `<!doctype html>
 <html>
@@ -62,7 +100,7 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
     height: 1920px;
     overflow: hidden;
     background: radial-gradient(circle at 50% 25%, ${hexToRgba(c.accent2, 0.32)}, ${c.paper} 68%);
-    color: ${c.accent3};
+    color: ${textColor};
     font-family: "${f.text}", system-ui, sans-serif;
   }
   .safe-4x5 {
@@ -78,16 +116,16 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
     text-align: center;
     padding: 48px;
     border-radius: 36px;
-    background: linear-gradient(160deg, ${hexToRgba(c.ink, 0.72)}, ${hexToRgba(c.paper, 0.88)});
+    background: linear-gradient(160deg, ${hexToRgba(c.paper, 0.86)}, ${hexToRgba(c.paper, 0.96)});
     border: 3px solid ${hexToRgba(c.accent, 0.45)};
-    box-shadow: 0 28px 80px ${hexToRgba(c.ink, 0.55)};
+    box-shadow: 0 28px 80px ${hexToRgba(c.paper, 0.7)};
   }
   .badge {
     display: inline-block;
     padding: 14px 34px;
     border-radius: ${badgeRadius};
     background: ${c.accent};
-    color: ${c.ink};
+    color: ${badgeTextColor};
     font-family: "${f.display}", system-ui, sans-serif;
     font-weight: 800;
     font-size: 30px;
@@ -99,16 +137,16 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
     font-weight: 900;
     font-size: 96px;
     line-height: 1.04;
-    color: ${c.accent3};
+    color: ${textColor};
     margin-bottom: 32px;
-    text-shadow: 0 8px 30px ${hexToRgba(c.ink, 0.6)};
+    text-shadow: 0 8px 30px ${hexToRgba(c.paper, 0.6)};
   }
   .subtitle {
     font-family: "${f.text}", system-ui, sans-serif;
     font-weight: 600;
     font-size: 44px;
     line-height: 1.28;
-    color: ${styleProfile.captions.highlight_color};
+    color: ${subtitleColor};
     max-width: 820px;
   }
   .accent-bar {
@@ -137,7 +175,10 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
   const cap = styleProfile.captions;
   const safe = styleProfile.safe_zones;
   const progressPct = Math.round((scene.n / totalScenes) * 100);
-  const bgCaption = cap.background_box ? hexToRgba(c.ink, 0.82) : 'transparent';
+  const textColor = pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]);
+  const badgeTextColor = pickHighContrast(c.accent, [c.ink, c.accent3, c.paper, cap.color]);
+  const captionBgColor = pickHighContrast(cap.color, [c.ink, c.paper, c.accent3]);
+  const bgCaption = cap.background_box ? hexToRgba(captionBgColor, 0.85) : 'transparent';
 
   return `<!doctype html>
 <html>
@@ -149,8 +190,8 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     width: 1080px;
     height: 1920px;
     overflow: hidden;
-    background: linear-gradient(175deg, ${c.paper} 0%, ${c.ink} 100%);
-    color: ${c.accent3};
+    background: linear-gradient(175deg, ${c.paper} 0%, ${hexToRgba(c.paper, 0.96)} 100%);
+    color: ${textColor};
     font-family: "${f.text}", system-ui, sans-serif;
   }
   .glow {
@@ -179,7 +220,7 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     border-radius: 999px;
     background: ${hexToRgba(c.accent2, 0.22)};
     border: 2px solid ${c.accent2};
-    color: ${c.accent3};
+    color: ${textColor};
     font-family: "${f.display}", system-ui, sans-serif;
     font-weight: 700;
     font-size: 28px;
@@ -189,7 +230,7 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     flex: 1;
     height: 10px;
     border-radius: 999px;
-    background: ${hexToRgba(c.accent3, 0.16)};
+    background: ${hexToRgba(textColor, 0.16)};
     overflow: hidden;
   }
   .progress-fill {
@@ -198,11 +239,11 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     background: ${c.accent};
   }
   .hero-card {
-    background: ${hexToRgba(c.paper, 0.9)};
+    background: ${hexToRgba(c.paper, 0.92)};
     border: 3px solid ${hexToRgba(c.accent, 0.55)};
     border-radius: 32px;
     padding: 56px 48px;
-    box-shadow: 0 24px 64px ${hexToRgba(c.ink, 0.55)};
+    box-shadow: 0 24px 64px ${hexToRgba(c.paper, 0.55)};
     text-align: center;
   }
   .visual-tag {
@@ -211,7 +252,7 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     padding: 8px 22px;
     border-radius: 10px;
     background: ${c.accent};
-    color: ${c.ink};
+    color: ${badgeTextColor};
     font-family: "${f.display}", system-ui, sans-serif;
     font-size: 24px;
     font-weight: 800;
@@ -222,7 +263,7 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     font-weight: 900;
     font-size: 76px;
     line-height: 1.08;
-    color: ${c.accent3};
+    color: ${textColor};
   }
   .caption-box {
     background: ${bgCaption};
@@ -270,12 +311,77 @@ function renderHtmlToPng(chromeBin, htmlPath, pngPath) {
   ], `Chrome screenshot ${pngPath}`);
 }
 
-function synthesizeSceneAudio({ scene, outWav, ffmpegBin, caps }) {
+async function synthesizeElevenLabsAudio({
+  text,
+  voiceId,
+  apiKey,
+  outWav,
+  workDir,
+  sceneN,
+  ffmpegBin,
+  ffprobeBin,
+  model = 'eleven_multilingual_v2',
+  apiBase = process.env.ELEVENLABS_API_BASE || 'https://api.elevenlabs.io/v1',
+}) {
+  const base = apiBase.replace(/\/$/, '');
+  const url = `${base}/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_192`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'xi-api-key': apiKey,
+      'content-type': 'application/json',
+      accept: 'audio/mpeg',
+    },
+    body: JSON.stringify({
+      text,
+      model_id: model,
+      voice_settings: {
+        stability: 0.45,
+        similarity_boost: 0.8,
+        style: 0.2,
+        use_speaker_boost: true,
+      },
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`ElevenLabs TTS failed (HTTP ${res.status}): ${errText.slice(0, 200)}`);
+  }
+  const mp3Path = join(workDir, `scene-${sceneN}.mp3`);
+  const audioBuf = Buffer.from(await res.arrayBuffer());
+  writeFileSync(mp3Path, audioBuf);
+  runOrThrow(ffmpegBin, ['-y', '-i', mp3Path, '-ar', '48000', '-ac', '2', outWav], `Convert ElevenLabs audio scene ${sceneN}`);
+  const dur = probeDuration(ffprobeBin, outWav);
+  return { backend: 'elevenlabs', duration: Math.max(dur, 1) };
+}
+
+async function synthesizeSceneAudio({ scene, storyboard, outWav, workDir, ffmpegBin, ffprobeBin, caps }) {
+  if (storyboard.voice?.provider === 'elevenlabs') {
+    const voiceId = storyboard.voice.voice_id;
+    const apiKey = process.env.ELEVENLABS_API_KEY;
+    if (!voiceId) {
+      throw new Error('ElevenLabs voice_id is required when voice.provider is elevenlabs');
+    }
+    if (!apiKey) {
+      throw new Error('KEY_MISSING: ELEVENLABS_API_KEY is required when voice.provider is elevenlabs');
+    }
+    const el = await synthesizeElevenLabsAudio({
+      text: scene.script,
+      voiceId,
+      apiKey,
+      outWav,
+      workDir,
+      sceneN: scene.n,
+      ffmpegBin,
+      ffprobeBin,
+    });
+    return { backend: 'elevenlabs', duration: Math.max(el.duration, scene.seconds) };
+  }
   if (caps.tools.macos_say?.available) {
     const aiffPath = outWav.replace(/\.wav$/, '.aiff');
     runOrThrow('/usr/bin/say', ['-o', aiffPath, scene.script], `macOS say scene ${scene.n}`);
     runOrThrow(ffmpegBin, ['-y', '-i', aiffPath, '-ar', '48000', '-ac', '2', outWav], `Convert audio scene ${scene.n}`);
-    const dur = probeDuration('ffprobe', outWav);
+    const dur = probeDuration(ffprobeBin, outWav);
     return { backend: 'macos_say_draft', duration: Math.max(dur, scene.seconds) };
   }
   runOrThrow(ffmpegBin, [
@@ -331,8 +437,17 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     writeFileSync(htmlPath, buildSceneHtml({ scene, totalScenes, storyboard, styleProfile }), 'utf8');
     renderHtmlToPng(chromeBin, htmlPath, pngPath);
 
-    const audioInfo = synthesizeSceneAudio({ scene, outWav: wavPath, ffmpegBin, caps });
-    voiceBackend = caps.modes.voice_kokoro ? 'kokoro' : audioInfo.backend;
+    const audioInfo = await synthesizeSceneAudio({
+      scene,
+      storyboard,
+      outWav: wavPath,
+      workDir,
+      ffmpegBin,
+      ffprobeBin,
+      caps,
+    });
+    voiceBackend =
+      storyboard.voice?.provider === 'kokoro' && caps.modes.voice_kokoro ? 'kokoro' : audioInfo.backend;
     const dur = Math.max(scene.seconds, audioInfo.duration);
 
     const eqFilter = `eq=contrast=${styleProfile.grade.contrast}:saturation=${styleProfile.grade.saturation}`;

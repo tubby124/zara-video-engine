@@ -51,6 +51,8 @@ export async function runOnce({
   serverUrl,
   token,
   businessId,
+  voiceProvider,
+  voiceId,
   workRoot = join(tmpdir(), 'zara-runner'),
   heartbeatIntervalMs = 30_000,
   renderFn = renderStoryboard,
@@ -93,7 +95,18 @@ export async function runOnce({
   mkdirSync(jobDir, { recursive: true });
 
   try {
-    const sbErrs = validateStoryboardContract(storyboard);
+    const effectiveStoryboard = voiceId
+      ? {
+          ...storyboard,
+          voice: {
+            provider: voiceProvider || 'elevenlabs',
+            voice_id: voiceId,
+            draft: false,
+          },
+        }
+      : storyboard;
+
+    const sbErrs = validateStoryboardContract(effectiveStoryboard);
     if (sbErrs.length) {
       throw Object.assign(new Error(`INVALID_STORYBOARD: ${sbErrs.join('; ')}`), { code: 'INVALID_STORYBOARD' });
     }
@@ -103,7 +116,7 @@ export async function runOnce({
     }
 
     await sendHeartbeat('voicing', 20);
-    if (storyboard.voice?.provider === 'elevenlabs') {
+    if (effectiveStoryboard.voice?.provider === 'elevenlabs') {
       elevenKey = readKeychainSecret('elevenlabs-api');
       if (!elevenKey) {
         throw Object.assign(new Error('KEY_MISSING: elevenlabs-api key not found in Keychain or env'), { code: 'KEY_MISSING' });
@@ -113,7 +126,7 @@ export async function runOnce({
     }
 
     await sendHeartbeat('rendering', 45);
-    const manifest = await renderFn({ storyboard, styleProfile: style_profile, outDir: jobDir });
+    const manifest = await renderFn({ storyboard: effectiveStoryboard, styleProfile: style_profile, outDir: jobDir });
 
     await sendHeartbeat('uploading', 80);
     const asset_upload_id = await putFile(video_upload_url, manifest.video_path, 'video/mp4');
@@ -165,11 +178,13 @@ async function main() {
   const serverUrl = flags.server || process.env.ZARA_RUNNER_SERVER;
   const token = flags.token || process.env.ZARA_RUNNER_TOKEN;
   const businessId = flags.business || process.env.ZARA_RUNNER_BUSINESS_ID;
+  const voiceProvider = flags['voice-provider'] || process.env.ZARA_RUNNER_VOICE_PROVIDER;
+  const voiceId = flags['voice-id'] || process.env.ZARA_RUNNER_VOICE_ID;
   if (!serverUrl || !token) {
-    console.error('Usage: zara-runner --server <url> --token <bearer-token> [--business <id>] [--once]');
+    console.error('Usage: zara-runner --server <url> --token <bearer-token> [--business <id>] [--voice-provider elevenlabs] [--voice-id <id>] [--once]');
     process.exit(1);
   }
-  const res = await runOnce({ serverUrl, token, businessId });
+  const res = await runOnce({ serverUrl, token, businessId, voiceProvider, voiceId });
   console.log(JSON.stringify(res));
 }
 
