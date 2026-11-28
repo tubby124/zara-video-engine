@@ -1,0 +1,234 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runOnce } from '../cli.mjs';
+import { scrubSecrets } from '../scrub.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = join(__dirname, '..', '..');
+
+function createMockServer({ storyboard, styleProfile, leaseMs = 200 }) {
+  const jobs = [
+    {
+      job_id: 'vjob_test_001',
+      status: 'queued',
+      attempts: 0,
+      lease_expires_at: 0,
+      storyboard,
+      style_profile: styleProfile,
+    },
+  ];
+  const heartbeats = [];
+  const uploads = new Map();
+  const completions = [];
+  const failures = [];
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const rawBody = Buffer.concat(chunks);
+
+    // Reap expired leases on claim
+    const now = Date.now();
+    for (const j of jobs) {
+      if (j.status === 'claimed' && now > j.lease_expires_at && j.attempts < 2) {
+        j.status = 'queued';
+      }
+    }
+
+    if (req.method === 'POST' && url.pathname === '/runner/claim') {
+      const next = jobs.find((j) => j.status === 'queued');
+      if (!next) {
+        res.writeHead(204).end();
+        return;
+      }
+      next.status = 'claimed';
+      next.attempts += 1;
+      next.lease_expires_at = Date.now() + leaseMs;
+      const base = `http://127.0.0.1:${server.address().port}`;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        job_id: next.job_id,
+        storyboard: next.storyboard,
+        style_profile: next.style_profile,
+        video_upload_url: `${base}/upload/video/upl_vid_${next.attempts}`,
+        cover_upload_url: `${base}/upload/cover/upl_cov_${next.attempts}`,
+        contact_sheet_upload_url: `${base}/upload/sheet/upl_cs_${next.attempts}`,
+      }));
+      return;
+    }
+
+    const hbMatch = /^\/runner\/jobs\/([^/]+)\/heartbeat$/.exec(url.pathname);
+    if (req.method === 'POST' && hbMatch) {
+      const job = jobs.find((j) => j.job_id === hbMatch[1]);
+      if (job) job.lease_expires_at = Date.now() + leaseMs;
+      heartbeats.push(JSON.parse(rawBody.toString('utf8')));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    const upMatch = /^\/upload\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+    if (req.method === 'PUT' && upMatch) {
+      const uploadId = upMatch[2];
+      uploads.set(uploadId, rawBody.byteLength);
+      res.writeHead(200, { 'content-type': 'application/json', 'x-upload-id': uploadId });
+      res.end(JSON.stringify({ upload_id: uploadId }));
+      return;
+    }
+
+    const compMatch = /^\/runner\/jobs\/([^/]+)\/complete$/.exec(url.pathname);
+    if (req.method === 'POST' && compMatch) {
+      const body = JSON.parse(rawBody.toString('utf8'));
+      const job = jobs.find((j) => j.job_id === compMatch[1]);
+      if (job) job.status = 'done';
+      completions.push(body);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    const failMatch = /^\/runner\/jobs\/([^/]+)\/fail$/.exec(url.pathname);
+    if (req.method === 'POST' && failMatch) {
+      const body = JSON.parse(rawBody.toString('utf8'));
+      const job = jobs.find((j) => j.job_id === failMatch[1]);
+      if (job) job.status = 'failed';
+      failures.push(body);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    res.writeHead(404).end();
+  });
+
+  return { server, jobs, heartbeats, uploads, completions, failures };
+}
+
+function stubRender({ outDir }) {
+  const video_path = join(outDir, 'video.mp4');
+  const cover_path = join(outDir, 'cover.jpg');
+  const contact_sheet_path = join(outDir, 'contact-sheet.jpg');
+  writeFileSync(video_path, Buffer.from('fake-mp4-data'));
+  writeFileSync(cover_path, Buffer.from('fake-jpg-cover'));
+  writeFileSync(contact_sheet_path, Buffer.from('fake-jpg-sheet'));
+  return {
+    video_path,
+    cover_path,
+    contact_sheet_path,
+    cover_timestamp_ms: 0,
+    frame0_clean: true,
+    duration_s: 30.0,
+    bytes: 13,
+  };
+}
+
+test('runner completes claim -> heartbeat -> uploads -> complete against mock server', async () => {
+  const storyboard = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const styleProfile = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/realtor-trust.json'), 'utf8'));
+  const mock = createMockServer({ storyboard, styleProfile });
+  await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+
+  try {
+    const serverUrl = `http://127.0.0.1:${mock.server.address().port}`;
+    const logs = [];
+    const res = await runOnce({
+      serverUrl,
+      token: 'tok_runner_test_123456',
+      heartbeatIntervalMs: 50,
+      renderFn: stubRender,
+      logFn: (m) => logs.push(m),
+    });
+
+    assert.equal(res.status, 'completed');
+    assert.equal(mock.completions.length, 1);
+    const comp = mock.completions[0];
+    assert.equal(comp.frame0_clean, true);
+    assert.equal(comp.cover_timestamp_ms, 0);
+    assert.equal(comp.cover_upload_id, 'upl_cov_1');
+    assert.equal(comp.asset_upload_id, 'upl_vid_1');
+    assert.equal(comp.contact_sheet_upload_id, 'upl_cs_1');
+    assert.ok(mock.heartbeats.length >= 3);
+    assert.equal(mock.uploads.size, 3);
+  } finally {
+    mock.server.close();
+  }
+});
+
+test('runner recovers after crashed first attempt once lease expires', async () => {
+  const storyboard = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const styleProfile = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/realtor-trust.json'), 'utf8'));
+  const mock = createMockServer({ storyboard, styleProfile, leaseMs: 80 });
+  await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+
+  try {
+    const serverUrl = `http://127.0.0.1:${mock.server.address().port}`;
+
+    // Simulate crashed runner 1: claims directly, never heartbeats or completes
+    const claimRes = await fetch(`${serverUrl}/runner/claim`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok_crashed_runner' },
+      body: '{}',
+    });
+    assert.equal(claimRes.status, 200);
+    assert.equal(mock.jobs[0].status, 'claimed');
+
+    // Wait for lease to expire
+    await new Promise((r) => setTimeout(r, 120));
+
+    // Runner 2 claims requeued job and completes
+    const res = await runOnce({
+      serverUrl,
+      token: 'tok_healthy_runner_999',
+      heartbeatIntervalMs: 50,
+      renderFn: stubRender,
+      logFn: () => {},
+    });
+    assert.equal(res.status, 'completed');
+    assert.equal(mock.jobs[0].attempts, 2);
+    assert.equal(mock.completions.length, 1);
+  } finally {
+    mock.server.close();
+  }
+});
+
+test('runner scrubs API keys and bearer tokens from /fail messages and logs', async () => {
+  const storyboard = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const styleProfile = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/realtor-trust.json'), 'utf8'));
+  const mock = createMockServer({ storyboard, styleProfile });
+  await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+
+  const fakeApiKey = 'sk_live_secret_value_1234567890';
+  const fakeToken = 'tok_runner_secret_abcdef';
+  try {
+    const serverUrl = `http://127.0.0.1:${mock.server.address().port}`;
+    const logs = [];
+    const res = await runOnce({
+      serverUrl,
+      token: fakeToken,
+      heartbeatIntervalMs: 50,
+      renderFn: async () => {
+        throw new Error(`Provider rejected xi-api-key=${fakeApiKey} with Bearer ${fakeToken}`);
+      },
+      logFn: (m) => logs.push(m),
+    });
+
+    assert.equal(res.status, 'failed');
+    assert.equal(mock.failures.length, 1);
+    const failMsg = mock.failures[0].message;
+    assert.equal(failMsg.includes(fakeApiKey), false);
+    assert.equal(failMsg.includes(fakeToken), false);
+    assert.ok(failMsg.includes('[REDACTED]'));
+    for (const line of logs) {
+      assert.equal(line.includes(fakeApiKey), false);
+      assert.equal(line.includes(fakeToken), false);
+    }
+    assert.equal(scrubSecrets(`auth: Bearer ${fakeToken}`, [fakeToken]), 'auth: Bearer [REDACTED]');
+  } finally {
+    mock.server.close();
+  }
+});

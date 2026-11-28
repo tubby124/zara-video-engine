@@ -1,0 +1,40 @@
+{
+  "style_id": "preset:comic-pop",
+  "theme": "comic",
+  "colors": {
+    "accent": "#FFE600",
+    "accent2": "#FF4D8D",
+    "accent3": "#FFFFFF",
+    "ink": "#0B0714",
+    "paper": "#160D2E"
+  },
+  "fonts": {
+    "display": "Archivo Black",
+    "text": "Inter"
+  },
+  "captions": {
+    "style": "comic_pop",
+    "font": "Archivo Black",
+    "weight": 900,
+    "color": "#FFFFFF",
+    "highlight_color": "#FFE600",
+    "background_box": true
+  },
+  "grade": {
+    "contrast": 1.15,
+    "saturation": 1.18
+  },
+  "logo_asset_id": null,
+  "safe_zones": {
+    "top_px": 180,
+    "bottom_px": 320,
+    "left_px": 72,
+    "right_px": 72,
+    "cover_center_4x5": true
+  },
+  "cover_style": {
+    "frame_style": "hook_card",
+    "title_position": "center",
+    "badge_style": "bold_pill"
+  }
+}

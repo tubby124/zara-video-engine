@@ -1,0 +1,40 @@
+{
+  "style_id": "preset:minimal-light",
+  "theme": "minimal",
+  "colors": {
+    "accent": "#1D4ED8",
+    "accent2": "#0F766E",
+    "accent3": "#111827",
+    "ink": "#111827",
+    "paper": "#FAF9F6"
+  },
+  "fonts": {
+    "display": "Plus Jakarta Sans",
+    "text": "Inter"
+  },
+  "captions": {
+    "style": "minimal_clean",
+    "font": "Inter",
+    "weight": 600,
+    "color": "#111827",
+    "highlight_color": "#1D4ED8",
+    "background_box": false
+  },
+  "grade": {
+    "contrast": 1.02,
+    "saturation": 0.98
+  },
+  "logo_asset_id": null,
+  "safe_zones": {
+    "top_px": 180,
+    "bottom_px": 320,
+    "left_px": 72,
+    "right_px": 72,
+    "cover_center_4x5": true
+  },
+  "cover_style": {
+    "frame_style": "hook_card",
+    "title_position": "center",
+    "badge_style": "minimal"
+  }
+}

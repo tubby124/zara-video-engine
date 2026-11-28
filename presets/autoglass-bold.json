@@ -1,0 +1,40 @@
+{
+  "style_id": "preset:autoglass-bold",
+  "theme": "modern",
+  "colors": {
+    "accent": "#FFC531",
+    "accent2": "#EC2024",
+    "accent3": "#FFFFFF",
+    "ink": "#04122B",
+    "paper": "#04122B"
+  },
+  "fonts": {
+    "display": "Barlow Condensed",
+    "text": "Inter Tight"
+  },
+  "captions": {
+    "style": "heavy",
+    "font": "Barlow Condensed",
+    "weight": 900,
+    "color": "#FFFFFF",
+    "highlight_color": "#FFC531",
+    "background_box": true
+  },
+  "grade": {
+    "contrast": 1.14,
+    "saturation": 1.1
+  },
+  "logo_asset_id": null,
+  "safe_zones": {
+    "top_px": 180,
+    "bottom_px": 320,
+    "left_px": 72,
+    "right_px": 72,
+    "cover_center_4x5": true
+  },
+  "cover_style": {
+    "frame_style": "hook_card",
+    "title_position": "center",
+    "badge_style": "bold_pill"
+  }
+}

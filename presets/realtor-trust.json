@@ -1,0 +1,40 @@
+{
+  "style_id": "preset:realtor-trust",
+  "theme": "modern",
+  "colors": {
+    "accent": "#D4AF37",
+    "accent2": "#1E3A8A",
+    "accent3": "#FFFFFF",
+    "ink": "#0B1F3A",
+    "paper": "#0F2647"
+  },
+  "fonts": {
+    "display": "Montserrat",
+    "text": "Inter"
+  },
+  "captions": {
+    "style": "trust_bold",
+    "font": "Montserrat",
+    "weight": 700,
+    "color": "#FFFFFF",
+    "highlight_color": "#D4AF37",
+    "background_box": true
+  },
+  "grade": {
+    "contrast": 1.08,
+    "saturation": 1.02
+  },
+  "logo_asset_id": null,
+  "safe_zones": {
+    "top_px": 180,
+    "bottom_px": 320,
+    "left_px": 72,
+    "right_px": 72,
+    "cover_center_4x5": true
+  },
+  "cover_style": {
+    "frame_style": "hook_card",
+    "title_position": "center",
+    "badge_style": "clean_bar"
+  }
+}

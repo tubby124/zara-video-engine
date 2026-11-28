@@ -1,0 +1,40 @@
+{
+  "style_id": "preset:aisa-tech",
+  "theme": "modern",
+  "colors": {
+    "accent": "#00E5FF",
+    "accent2": "#7C3AED",
+    "accent3": "#F8FAFC",
+    "ink": "#070B14",
+    "paper": "#0B1120"
+  },
+  "fonts": {
+    "display": "Archivo Black",
+    "text": "Inter"
+  },
+  "captions": {
+    "style": "tech_punch",
+    "font": "Inter",
+    "weight": 800,
+    "color": "#F8FAFC",
+    "highlight_color": "#00E5FF",
+    "background_box": true
+  },
+  "grade": {
+    "contrast": 1.12,
+    "saturation": 1.1
+  },
+  "logo_asset_id": null,
+  "safe_zones": {
+    "top_px": 180,
+    "bottom_px": 320,
+    "left_px": 72,
+    "right_px": 72,
+    "cover_center_4x5": true
+  },
+  "cover_style": {
+    "frame_style": "hook_card",
+    "title_position": "center",
+    "badge_style": "bold_pill"
+  }
+}

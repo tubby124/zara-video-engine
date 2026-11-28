@@ -1,0 +1,21 @@
+{
+  "name": "zara-video-engine",
+  "version": "0.1.0",
+  "description": "Zara Studio Video Engine: contracts, AGPL-3.0 ContentSkills engine wrapper, presets, and local runner CLI.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "engine": "./engine/bin/engine.mjs",
+    "zara-runner": "./runner/cli.mjs"
+  },
+  "scripts": {
+    "validate:contracts": "node contracts/validate.mjs",
+    "doctor": "node engine/bin/engine.mjs doctor",
+    "lint:styles": "node presets/lint-style.mjs",
+    "test:engine": "node --test engine/test/engine.test.mjs",
+    "test:runner": "node --test runner/test/runner.test.mjs",
+    "test:presets": "node --test presets/test/presets.test.mjs",
+    "test": "npm run validate:contracts && npm run lint:styles && npm run test:engine && npm run test:presets && npm run test:runner"
+  }
+}

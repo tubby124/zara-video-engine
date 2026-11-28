@@ -1,0 +1,369 @@
+{
+  "series": "KARMA",
+  "part": 4,
+  "version": 1,
+  "standard": "golden-2026-11-25 / pipeline-v2",
+  "approvals": {
+    "story_animatic_cap": {
+      "by": "Hasan",
+      "at": "2026-11-26 10:00 America/Regina",
+      "ref": "t90u"
+    },
+    "final_cut": null
+  },
+  "credit": {
+    "rate_720p": 3,
+    "rate_360p": 1,
+    "outputs_per_gen": 2,
+    "estimate": 180,
+    "cap": 250,
+    "pilots": [
+      "KARMA_P4_S04",
+      "KARMA_P4_S05"
+    ]
+  },
+  "story": {
+    "logline": "When the stone colossus demands a spoken name, the witness pays with her last loose tooth and seals her lips to stop the debt.",
+    "rule_card": {
+      "text": "Every word he speaks costs someone else.",
+      "in": 0.25,
+      "out": 2.5
+    },
+    "new_ideas": 1,
+    "first_time_viewer_test": "After 3s, muted, a stranger can say: every word the stone giant speaks takes a physical price from an ordinary person.",
+    "vo": [
+      {
+        "id": "K1",
+        "speaker": "KARMA",
+        "text": "One word buys a crown.",
+        "in": 0.6
+      },
+      {
+        "id": "W1",
+        "speaker": "WITNESS",
+        "text": "Not mine. Never mine.",
+        "in": 5.0
+      },
+      {
+        "id": "K2",
+        "speaker": "KARMA",
+        "text": "Name who pays for you.",
+        "in": 9.2
+      },
+      {
+        "id": "W2",
+        "speaker": "WITNESS",
+        "text": "Wait.",
+        "in": 13.8
+      },
+      {
+        "id": "K3",
+        "speaker": "KARMA",
+        "text": "Every breath you keep still owes the stone.",
+        "in": 17.2
+      },
+      {
+        "id": "W3",
+        "speaker": "WITNESS",
+        "text": "No more.",
+        "in": 21.8
+      }
+    ],
+    "words_total": 25,
+    "runtime": 25.0
+  },
+  "text_track": [
+    {
+      "id": "T0",
+      "text": "Every word he speaks costs someone else.",
+      "in": 0.25,
+      "out": 2.5,
+      "shot": "KARMA_P4_S01",
+      "band": "top"
+    },
+    {
+      "id": "T1",
+      "text": "One word. One tooth.",
+      "in": 12.6,
+      "out": 15.2,
+      "shot": "KARMA_P4_S04",
+      "band": "top"
+    }
+  ],
+  "sound": {
+    "music_mixkit_id": 614,
+    "signature_sfx": [
+      2182,
+      677
+    ],
+    "ambience": [
+      1253
+    ],
+    "voice_engine": "Kokoro am_onyx lead + matched engine (one engine for all characters)"
+  },
+  "continuity": {
+    "characters": [
+      {
+        "name": "KARMA",
+        "lock": "stone colossus, rear of head only, gold-cracked stone skin, relief figures carved on shoulder and back",
+        "never": [
+          "face",
+          "profile",
+          "head-turn"
+        ]
+      },
+      {
+        "name": "WITNESS",
+        "lock": "young woman, wet dark bob hair, soaked charcoal wool coat, single short pale chipped upper incisor",
+        "never": [
+          "new teeth",
+          "hair change",
+          "wardrobe change"
+        ]
+      }
+    ],
+    "props": [
+      {
+        "name": "tooth",
+        "count": 1,
+        "shape": "short pale chipped incisor",
+        "never": [
+          "lengthen",
+          "fang",
+          "split",
+          "new teeth"
+        ]
+      }
+    ]
+  },
+  "shots": [
+    {
+      "id": "KARMA_P4_S01",
+      "slot": [
+        0.0,
+        4.5
+      ],
+      "source_len": 5,
+      "start_frame": {
+        "file": "start-frames/01.png",
+        "sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+      },
+      "end_state": null,
+      "risk": [
+        "back-of-head",
+        "relief",
+        "text-band"
+      ],
+      "camera_move": "slow crane up",
+      "body_action": "raises his cupped right hand in one strong lift toward the glowing tower",
+      "prompt": "Slow crane up KARMA's broad stone back as he raises his cupped right hand in one strong lift toward the glowing tower and holds it high. Heavy rain streaks across the cracked stone while gold light flares along the seams. Every relief figure stays carved into the stone and never rises out. Rear of the head only; he never turns. Exactly five digits on his right hand; no new fingers. Keep the top 10-20% storm sky clear for the text band. Silent, no speech, no audio.",
+      "guards": [
+        "Rear of the head only; he never turns.",
+        "Relief figures stay carved into the stone; never rises out.",
+        "Exactly five digits on right hand; no new fingers.",
+        "Top 10-20% sky kept clear for text band."
+      ],
+      "pass": [
+        "crane up and arm lift read at phone width",
+        "head stays rear-only through 4.5s",
+        "relief stays carved into the stone",
+        "top 10-20% band stays unobstructed"
+      ],
+      "retakes": {
+        "R1": "Slow crane up KARMA's broad stone back as he raises his cupped right hand in one strong lift toward the glowing tower and holds it high. Wind and rain sweep past the stone seams. Every relief figure stays carved into the stone and never rises out; no figure detaches. Rear of the head only; his neck and head stay facing away and he never turns. Exactly five digits on his right hand; no new fingers. Top 10-20% storm sky stays clear for the text band. Silent, no speech, no audio.",
+        "R2": "Slow crane up KARMA's broad stone back as his shoulders square and his cupped right arm lifts halfway toward the tower in one clean sweep. Heavy rain streaks diagonally across the glowing cracks. Every relief figure stays carved into the stone and never rises out. Rear of the head only; he never turns. Exactly five digits on his right hand; no new fingers. Top 10-20% storm sky stays clear for the text band. Silent, no speech, no audio."
+      },
+      "edit_fallback": "trim clean window 0.2-4.7s; add 1.00->1.08 punch-in if crane reads soft",
+      "draft_360p": false
+    },
+    {
+      "id": "KARMA_P4_S02",
+      "slot": [
+        4.5,
+        8.5
+      ],
+      "source_len": 5,
+      "start_frame": {
+        "file": "start-frames/02.png",
+        "sha256": "b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1"
+      },
+      "end_state": null,
+      "risk": [
+        "multi-face",
+        "mouth-speak"
+      ],
+      "camera_move": "slow orbit",
+      "body_action": "foreground woman pulls her shoulders back and forms one short spoken word by 2.2s",
+      "prompt": "Slow orbit around the two rain-soaked witnesses as the foreground woman pulls her shoulders back and forms the single word 'mine' in one clear lip beat finished by 2.2s. Her lips part no wider than the start frame; her lower teeth stay hidden behind the lower lip; the inside of her mouth stays dark; no new teeth. Every other face keeps its lips sealed. Her wet dark bob hair and charcoal wool coat stay unchanged; both faces keep their identity. Rain streaks through gold backlight. Silent, no speech, no audio.",
+      "guards": [
+        "Foreground woman speaks alone by 2.2s; every other face keeps its lips sealed.",
+        "Lips part no wider than the start frame; lower teeth stay hidden.",
+        "Inside of her mouth stays dark; no new teeth.",
+        "Wet dark bob hair and charcoal wool coat stay unchanged."
+      ],
+      "pass": [
+        "orbit reads clearly at phone width",
+        "only foreground woman moves her lips",
+        "second face stays sealed through slot end",
+        "no invented lower teeth or extra teeth"
+      ],
+      "retakes": {
+        "R1": "Slow orbit around the two rain-soaked witnesses as the foreground woman pulls her shoulders back and forms the single word 'mine' in one restrained lip beat finished by 2.0s. Her jaw stays tight; her lips part no wider than the start frame; her lower teeth stay hidden behind the lower lip; the inside of her mouth stays dark; no new teeth. Every other face in the crowd keeps its lips sealed for the entire shot. Her wet dark bob hair and charcoal wool coat stay unchanged. Silent, no speech, no audio.",
+        "R2": "Slow orbit around the two rain-soaked witnesses as the foreground woman lifts her chin sharply and turns her shoulder away while her mouth completes one brief lip beat by 1.8s. Her lips part no wider than the start frame; her lower teeth stay hidden behind the lower lip; the inside of her mouth stays dark; no new teeth. Every other face keeps its lips sealed for the whole clip. Her wet dark bob hair and charcoal wool coat stay unchanged. Silent, no speech, no audio."
+      },
+      "edit_fallback": "trim to 0.0-4.0s clean window; punch-in 1.00->1.12 onto foreground face if background face twitches",
+      "draft_360p": false
+    },
+    {
+      "id": "KARMA_P4_S03",
+      "slot": [
+        8.5,
+        12.5
+      ],
+      "source_len": 5,
+      "start_frame": {
+        "file": "start-frames/03.png",
+        "sha256": "c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2"
+      },
+      "end_state": null,
+      "risk": [
+        "back-of-head",
+        "end-push"
+      ],
+      "camera_move": "arc and push in",
+      "body_action": "KARMA sweeps his open stone palm upward in one continuous rise",
+      "prompt": "Arc and push in past KARMA's right shoulder as he sweeps his open stone palm upward in one continuous rise toward the rain-lit tower. Gold fire pulses inside the stone cracks while rain drives sideways. Rear of the head only; he never turns. Do not push so far that his raised stone palm leaves frame. Exactly five fingers on his right hand; no new fingers; the shoulder-to-palm line stays intact. Silent, no speech, no audio.",
+      "guards": [
+        "Rear of the head only; he never turns.",
+        "Do not push so far that his raised stone palm leaves frame.",
+        "Exactly five fingers; no new fingers."
+      ],
+      "pass": [
+        "arc and push-in stay smooth with palm inside frame",
+        "no late frontal or profile turn",
+        "five fingers remain distinct"
+      ],
+      "retakes": {
+        "R1": "Arc and push in past KARMA's right shoulder as he sweeps his open stone palm upward in one continuous rise while keeping wide storm margin around the hand. Gold light pulses inside the stone cracks. Rear of the head only; his head stays angled strictly away and he never turns. Keep the full hand centered and do not push so far that his raised stone palm leaves frame. Exactly five fingers; no new fingers. Silent, no speech, no audio.",
+        "R2": "Arc and push in wider around KARMA's right side as his whole right arm lifts upward in a high silhouette rise against the glowing tower. Heavy rain cuts across the foreground. Rear of the head only; he never turns. Do not push so far that his raised stone palm leaves frame. Exactly five fingers; no new fingers. Silent, no speech, no audio."
+      },
+      "edit_fallback": "trim before any late crop; add 1.00->1.10 edit punch-in if camera push is conservative",
+      "draft_360p": false
+    },
+    {
+      "id": "KARMA_P4_S04",
+      "slot": [
+        12.5,
+        17.0
+      ],
+      "source_len": 5,
+      "start_frame": {
+        "file": "start-frames/04.png",
+        "sha256": "d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3"
+      },
+      "end_state": {
+        "file": "end-states/04-end.png",
+        "sha256": "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
+      },
+      "risk": [
+        "teeth-count",
+        "mouth-open",
+        "text-band"
+      ],
+      "camera_move": "slow push in and tilt down",
+      "body_action": "witness gasps one syllable as her single loose incisor rocks forward on its anchor",
+      "prompt": "Slow push in and tilt down onto the witness's face as she gasps one forced syllable by 2.0s and her single upper tooth rocks forward on its anchor. Exactly one visible tooth: a short pale chipped incisor. No teeth on either side of it; the dark gaps beside it stay dark. That tooth keeps the exact same short chipped shape for the entire shot; it never lengthens, never becomes a fang or spike, never shows a root, never splits; no new teeth. Her lips part no wider than the start frame; her lower teeth stay hidden behind the lower lip; the inside of her mouth stays dark. Wet dark bob hair stays unchanged; top 10-20% dark stone stays clear for the text band. Silent, no speech, no audio.",
+      "guards": [
+        "Exactly one visible tooth: short pale chipped incisor; dark gaps beside it stay dark.",
+        "Never lengthens, never becomes a fang, never splits; no new teeth.",
+        "Lips part no wider than the start frame; lower teeth stay hidden; inside of her mouth stays dark.",
+        "Top 10-20% dark stone clear for text band."
+      ],
+      "pass": [
+        "1:1 mouth crops every 0.25s show exactly one short chipped tooth",
+        "dark side gaps remain clean with zero ghost teeth",
+        "lower teeth never appear",
+        "top 10-20% band stays clear for T1 card"
+      ],
+      "retakes": {
+        "R1": "Slow push in and tilt down onto the witness's face as she gasps one short syllable by 1.8s and her single upper tooth rocks forward while staying anchored behind the upper lip. Exactly one visible tooth: a short pale chipped incisor. Zero side teeth and zero lower teeth; no teeth on either side of it and the dark gaps beside it stay pure black shadow. That tooth never lengthens, never becomes a fang or spike, never shows a root, never splits; no new teeth. Her lips part no wider than the start frame; her lower teeth stay hidden behind the lower lip; the inside of her mouth stays dark. Top 10-20% dark stone stays clear for the text band. Silent, no speech, no audio.",
+        "R2": "Slow push in and tilt down onto the witness's face as her brows knit and her head tilts sharply back in shock while her mouth makes one minimal breath beat by 1.8s. Exactly one visible tooth: a short pale chipped incisor. No teeth on either side of it; the dark gaps beside it stay dark. That tooth never lengthens, never becomes a fang, never splits; no new teeth. Her lips part no wider than the start frame; her lower teeth stay hidden behind the lower lip; the inside of her mouth stays dark. Top 10-20% dark stone stays clear for the text band. Silent, no speech, no audio."
+      },
+      "edit_fallback": "paint/de-ghost any brief side-tooth artifact in post or cut to end-states/04-end.png at 3.5s",
+      "draft_360p": false
+    },
+    {
+      "id": "KARMA_P4_S05",
+      "slot": [
+        17.0,
+        21.0
+      ],
+      "source_len": 5,
+      "start_frame": {
+        "file": "start-frames/05.png",
+        "sha256": "e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4"
+      },
+      "end_state": {
+        "file": "end-states/05-end.png",
+        "sha256": "223344556677889900aabbccddeeff11223344556677889900aabbccddeeff11"
+      },
+      "risk": [
+        "mouth-close"
+      ],
+      "camera_move": "slow push in",
+      "body_action": "witness drops her chin and presses her lips firmly sealed by 2.0s",
+      "prompt": "Slow push in on the witness's rain-streaked face as she drops her chin and seals her mouth with determination. Her lips pressed fully together by 2.0s, no tooth visible, and they never reopen. Rain runs down her cheekbones while gold light reflects in her eyes. Her face keeps its identity; her wet dark bob hair and charcoal wool coat stay unchanged. Silent, no speech, no audio.",
+      "guards": [
+        "Lips pressed fully together by 2.0s, no tooth visible, and they never reopen.",
+        "End-state still end-states/05-end.png supplied for edit cut if seal fails.",
+        "Face, wet dark bob hair, and charcoal wool coat keep identity."
+      ],
+      "pass": [
+        "1:1 mouth crops confirm sealed lips at 2.0s and slot end (4.0s)",
+        "no tooth flashes after 2.0s",
+        "slow push-in keeps eyes and chin comfortably inside frame"
+      ],
+      "retakes": {
+        "R1": "Slow push in on the witness's rain-streaked face as she sets her jaw tight and seals her mouth decisively. Her lips pressed fully together by 1.8s, tight and flat with no gap and no tooth visible, and they never reopen for the rest of the clip. Rain runs down her cheekbones. Her face keeps its identity; her wet dark bob hair and charcoal wool coat stay unchanged. Silent, no speech, no audio.",
+        "R2": "Slow push in on the witness's rain-streaked face as she lowers her head into her raised wool collar and brings her eyes up to camera while her mouth closes cleanly. Her lips pressed fully together by 1.8s, no tooth visible, and they never reopen. Her face keeps its identity; her wet dark bob hair and charcoal wool coat stay unchanged. Silent, no speech, no audio."
+      },
+      "edit_fallback": "if neither take seals fully by 2.0s, cut cleanly to end-states/05-end.png with a subtle 1.00->1.06 push-in",
+      "draft_360p": false
+    },
+    {
+      "id": "KARMA_P4_S06",
+      "slot": [
+        21.0,
+        25.0
+      ],
+      "source_len": 5,
+      "start_frame": {
+        "file": "start-frames/06.png",
+        "sha256": "f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5"
+      },
+      "end_state": null,
+      "risk": [
+        "back-of-head"
+      ],
+      "camera_move": "slow pull back",
+      "body_action": "witness lowers her head in KARMA's shadow as the colossus stands immovable in the storm",
+      "prompt": "Slow pull back from the witness standing on KARMA's stone palm to reveal the towering colossus against the stormy city as she lowers her head into shadow. Driving rain sweeps through gold stormlight across the cracked stone monolith. Rear of the head only; he never turns. Exactly one woman on the palm; her wet dark bob hair and charcoal wool coat stay unchanged. Silent, no speech, no audio.",
+      "guards": [
+        "Rear of the head only; he never turns.",
+        "Exactly one woman on the palm.",
+        "Wet dark bob hair and charcoal wool coat stay unchanged."
+      ],
+      "pass": [
+        "pull back reveals full colossus scale by 4.0s",
+        "rear of KARMA's head stays locked with zero profile drift",
+        "witness stays single and proportionate on palm"
+      ],
+      "retakes": {
+        "R1": "Slow pull back from the witness standing on KARMA's stone palm to reveal the towering colossus against the stormy city as she lowers her head into shadow. Heavy rain sweeps through gold stormlight. Rear of the head only; his shoulders and head stay facing straight away and he never turns. Exactly one woman on the palm; her wet dark bob hair and charcoal wool coat stay unchanged. Silent, no speech, no audio.",
+        "R2": "Slow pull back from the witness on KARMA's stone palm as she draws her wool coat tighter around her shoulders and drops her gaze while the storm widens around the colossus. Rear of the head only; he never turns. Exactly one woman on the palm; her wet dark bob hair and charcoal wool coat stay unchanged. Silent, no speech, no audio."
+      },
+      "edit_fallback": "trim clean window 0.2-4.2s; blend dark storm vignette on final 0.4s",
+      "draft_360p": false
+    }
+  ]
+}

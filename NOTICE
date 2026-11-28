@@ -1,0 +1,18 @@
+Zara Video Engine
+Copyright (C) 2026 Hasan Sharif / Zara Studio
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Upstream Attributions:
+- engine/ is derived from ContentSkills (https://github.com/tubby124/contentskills,
+  commit 6b43068), licensed under AGPL-3.0-only (see LICENSE and engine/LICENSE).
+  Upstream sample media, gallery reels, and author likenesses were excluded.
+- extras/herk/ is derived from herk-edit-kit (branch feat/contentskills-port-20261128,
+  PR #11), MIT / HyperFrames / Pipeline-Use notices preserved in extras/herk/.
+- director/ is derived from video-director (origin/main), containing the optional
+  STORY mode shotpack specification and linter.
+
+See THIRD_PARTY_NOTICES.md for bundled third-party libraries, models, and fonts.

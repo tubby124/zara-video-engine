@@ -1,7 +1,9 @@
-node_modules/
-.env
-.env.local
-dist/
-out/
-*.log
 .DS_Store
+node_modules/
+.tools/
+*.pyc
+__pycache__/
+.env
+.env.*
+out/
+tmp/

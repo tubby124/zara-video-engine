@@ -1,0 +1,48 @@
+{
+  "default_style_id": "preset:clean-modern",
+  "presets": [
+    {
+      "id": "clean-modern",
+      "style_id": "preset:clean-modern",
+      "name": "Clean Modern",
+      "description": "Default high-contrast dark slate with crisp electric blue accents.",
+      "file": "clean-modern.json"
+    },
+    {
+      "id": "minimal-light",
+      "style_id": "preset:minimal-light",
+      "name": "Minimal Light",
+      "description": "Warm off-white paper with sharp ink typography for editorial explainers.",
+      "file": "minimal-light.json"
+    },
+    {
+      "id": "realtor-trust",
+      "style_id": "preset:realtor-trust",
+      "name": "Realtor Trust",
+      "description": "Deep navy and warm gold trust palette tailored for Saskatchewan/Calgary real estate.",
+      "file": "realtor-trust.json"
+    },
+    {
+      "id": "aisa-tech",
+      "style_id": "preset:aisa-tech",
+      "name": "AISA Tech",
+      "description": "Dark cyber slate with cyan and violet accents for AI Survival Academy explainers.",
+      "file": "aisa-tech.json"
+    },
+    {
+      "id": "autoglass-bold",
+      "style_id": "preset:autoglass-bold",
+      "name": "Autoglass Bold",
+      "description": "Extracted from Windshield Hub Nov 27 reels: deep navy #04122B, skewed red pill #EC2024, gold #FFC531, Barlow Condensed.",
+      "reference": "windshield-hub/creative/ads/2026-11-late-november-six/reels/common.css",
+      "file": "autoglass-bold.json"
+    },
+    {
+      "id": "comic-pop",
+      "style_id": "preset:comic-pop",
+      "name": "Comic Pop",
+      "description": "High-saturation comic-inspired pop palette (renamed from optional comic/poster look without trade dress).",
+      "file": "comic-pop.json"
+    }
+  ]
+}
