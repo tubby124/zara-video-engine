@@ -43,6 +43,13 @@
       "name": "Comic Pop",
       "description": "High-saturation comic-inspired pop palette (renamed from optional comic/poster look without trade dress).",
       "file": "comic-pop.json"
+    },
+    {
+      "id": "eda-cosmos",
+      "style_id": "preset:eda-cosmos",
+      "name": "EDA Cosmos",
+      "description": "Deep-space obsidian and amber/cyan telemetry palette for Earth Doesn't Apply physics-true sci-fi Shorts.",
+      "file": "eda-cosmos.json"
     }
   ]
 }

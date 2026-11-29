@@ -7,7 +7,8 @@
   "private": true,
   "bin": {
     "engine": "./engine/bin/engine.mjs",
-    "zara-runner": "./runner/cli.mjs"
+    "zara-runner": "./runner/cli.mjs",
+    "zara-runner-daemon": "./runner/daemon.mjs"
   },
   "scripts": {
     "validate:contracts": "node contracts/validate.mjs",

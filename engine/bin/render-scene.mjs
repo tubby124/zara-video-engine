@@ -492,18 +492,62 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     line-height: 1.3;
     color: ${cap.color};
   }
+  .motion-card {
+    margin-top: 24px;
+    padding: 22px 26px;
+    border-radius: 18px;
+    background: ${hexToRgba(c.ink, 0.85)};
+    border: 2px solid ${c.accent2};
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .motion-card-title {
+    font-family: "${f.display}", system-ui, sans-serif;
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: ${c.accent2};
+  }
+  .motion-card-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    font-size: 28px;
+    font-weight: 700;
+    color: ${textColor};
+    padding: 8px 0;
+    border-bottom: 1px solid ${hexToRgba(textColor, 0.14)};
+  }
+  .motion-card-row:last-child { border-bottom: none; }
+  .motion-card-val { color: ${c.accent}; font-weight: 800; }
+  .watermark-tag {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: ${hexToRgba(textColor, 0.65)};
+  }
 </style>
 </head>
 <body>
   <div class="glow"></div>
   <div class="stage">
     <div class="top-bar">
-      <span class="pill">SCENE ${scene.n} / ${totalScenes}</span>
+      ${storyboard?.hud_mode === 'cinematic'
+        ? (scene.source_badge ? `<span class="pill">${escapeHtml(scene.source_badge)}</span>` : '')
+        : `<span class="pill">SCENE ${scene.n} / ${totalScenes}</span>`}
       <div class="progress-track"><div class="progress-fill"></div></div>
+      ${storyboard?.watermark ? `<span class="watermark-tag">${escapeHtml(storyboard.watermark)}</span>` : ''}
     </div>
     <div class="hero-card">
       <div class="visual-tag">${escapeHtml(scene.visual.replace(/_/g, ' '))}</div>
       <div class="on-screen">${escapeHtml(scene.on_screen_text || storyboard.cover.title)}</div>
+      ${scene.motion_card ? `<div class="motion-card">
+        <div class="motion-card-title">${escapeHtml(scene.motion_card.title || scene.motion_card.type || 'TELEMETRY')}</div>
+        ${(scene.motion_card.items || []).map((it) => `<div class="motion-card-row"><span>${it.checked === true ? '✓ ' : it.checked === false ? '✕ ' : ''}${escapeHtml(it.label || '')}</span><span class="motion-card-val">${escapeHtml(it.value || '')}</span></div>`).join('')}
+      </div>` : ''}
     </div>
     <div class="caption-box">
       <div class="caption-text">${escapeHtml(scene.script)}</div>
@@ -513,7 +557,7 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
 </html>`;
 }
 
-export function buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords = [], activeWordIndex = -1, hasPip = false }) {
+export function buildCaptionOverlayHtml({ scene, totalScenes, storyboard = {}, styleProfile, chunkWords = [], activeWordIndex = -1, hasPip = false }) {
   const c = styleProfile.colors;
   const f = styleProfile.fonts;
   const cap = styleProfile.captions;
@@ -672,6 +716,63 @@ export function buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chun
     box-shadow: 0 12px 32px ${hexToRgba(outlineColor, 0.75)};
     pointer-events: none;
   }
+  .hud-telemetry {
+    align-self: flex-end;
+    padding: 14px 22px;
+    border-radius: 14px;
+    background: ${hexToRgba(c.paper, 0.88)};
+    border: 2px solid ${c.accent2};
+    color: ${textColor};
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-width: 440px;
+  }
+  .hud-telemetry-label {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: ${c.accent2};
+  }
+  .hud-telemetry-value {
+    font-family: "${f.display}", system-ui, sans-serif;
+    font-size: 32px;
+    font-weight: 900;
+    color: ${c.accent};
+  }
+  .hud-motion-card {
+    padding: 16px 22px;
+    border-radius: 16px;
+    background: ${hexToRgba(c.paper, 0.88)};
+    border: 2px solid ${c.accent2};
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .hud-motion-title {
+    font-family: "${f.display}", system-ui, sans-serif;
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: ${c.accent2};
+  }
+  .hud-motion-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    font-size: 24px;
+    font-weight: 700;
+    color: ${textColor};
+  }
+  .hud-motion-val { color: ${c.accent}; font-weight: 800; }
+  .watermark-hud {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: ${hexToRgba(textColor, 0.65)};
+  }
 </style>
 </head>
 <body>
@@ -680,10 +781,21 @@ export function buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chun
   ${hasPip ? '<div class="pip-ring"></div>' : ''}
   <div class="top-hud">
     <div class="top-bar">
-      <span class="pill">SCENE ${scene.n} / ${totalScenes}</span>
+      ${storyboard?.hud_mode === 'cinematic'
+        ? (scene.source_badge ? `<span class="pill">${escapeHtml(scene.source_badge)}</span>` : '')
+        : `<span class="pill">SCENE ${scene.n} / ${totalScenes}</span>`}
       <div class="progress-track"><div class="progress-fill"></div></div>
+      ${storyboard?.watermark ? `<span class="watermark-hud">${escapeHtml(storyboard.watermark)}</span>` : ''}
     </div>
     ${headline ? `<div class="headline-wrap"><div class="headline-pill">${escapeHtml(headline)}</div></div>` : ''}
+    ${scene.hud_metric ? `<div class="hud-telemetry">
+      <div class="hud-telemetry-label">${escapeHtml(scene.hud_metric.label || 'TELEMETRY')}</div>
+      <div class="hud-telemetry-value">${escapeHtml(scene.hud_metric.value || '')}${scene.hud_metric.status ? ` · ${escapeHtml(scene.hud_metric.status)}` : ''}</div>
+    </div>` : ''}
+    ${scene.motion_card ? `<div class="hud-motion-card">
+      <div class="hud-motion-title">${escapeHtml(scene.motion_card.title || scene.motion_card.type || 'CHECKLIST')}</div>
+      ${(scene.motion_card.items || []).map((it) => `<div class="hud-motion-row"><span>${it.checked === true ? '✓ ' : it.checked === false ? '✕ ' : ''}${escapeHtml(it.label || '')}</span><span class="hud-motion-val">${escapeHtml(it.value || '')}</span></div>`).join('')}
+    </div>` : ''}
   </div>
   <div class="caption-stage">
     ${chunkWords.length > 0 ? `<div class="caption-line">${wordsHtml}</div>` : ''}
@@ -905,7 +1017,7 @@ async function synthesizeSceneAudio({ scene, storyboard, outWav, workDir, ffmpeg
   return { backend: 'ffmpeg_silence_fallback', duration: scene.seconds, words: distributeWordTimings(scene.script, scene.seconds) };
 }
 
-function buildSceneOverlayTimeline({ scene, totalScenes, styleProfile, words, totalDur, workDir, hasPip = false }) {
+function buildSceneOverlayTimeline({ scene, totalScenes, storyboard = {}, styleProfile, words, totalDur, workDir, hasPip = false }) {
   const chunks = groupWordsIntoChunks(words);
   const events = [];
   const tasks = [];
@@ -913,7 +1025,7 @@ function buildSceneOverlayTimeline({ scene, totalScenes, styleProfile, words, to
   const basePng = join(workDir, `scene-${scene.n}-ov-base.png`);
   tasks.push({
     pngPath: basePng,
-    html: buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords: [], activeWordIndex: -1, hasPip }),
+    html: buildCaptionOverlayHtml({ scene, totalScenes, storyboard, styleProfile, chunkWords: [], activeWordIndex: -1, hasPip }),
   });
 
   let cursor = 0;
@@ -934,7 +1046,7 @@ function buildSceneOverlayTimeline({ scene, totalScenes, styleProfile, words, to
       const pngPath = join(workDir, `scene-${scene.n}-ov-${frameIdx++}.png`);
       tasks.push({
         pngPath,
-        html: buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords: chunk, activeWordIndex: wi, hasPip }),
+        html: buildCaptionOverlayHtml({ scene, totalScenes, storyboard, styleProfile, chunkWords: chunk, activeWordIndex: wi, hasPip }),
       });
       events.push({ pngPath, duration: Number(dur.toFixed(3)) });
       cursor += dur;
@@ -1036,6 +1148,7 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
       const timeline = buildSceneOverlayTimeline({
         scene,
         totalScenes,
+        storyboard,
         styleProfile,
         words: audioInfo.words || [],
         totalDur: dur,
@@ -1205,22 +1318,37 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     rawVideoPath,
   ], 'Concatenate video-raw.mp4');
 
+  const isAudioV3 = storyboard.audio_master === 'audio_v3';
   if (storyboard.music_path && existsSync(storyboard.music_path)) {
     const rawDur = Math.max(1, probeDuration(ffprobeBin, rawVideoPath));
-    const musicVol = typeof storyboard.music_volume === 'number' ? storyboard.music_volume : 0.10;
+    const musicVol = typeof storyboard.music_volume === 'number' ? storyboard.music_volume : (isAudioV3 ? 0.20 : 0.10);
     const fadeOutAt = Math.max(0, rawDur - 1.2).toFixed(2);
+    const filterComplex = isAudioV3
+      ? `[0:a]asplit=2[vo_mix][vo_sc];[1:a]volume=${musicVol},afade=t=in:st=0:d=0.4,afade=t=out:st=${fadeOutAt}:d=1.2[music_pre];[music_pre][vo_sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=320[music_duck];[vo_mix][music_duck]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14.5:TP=-1.5:LRA=7[aout]`
+      : `[0:a]volume=1.0[va];[1:a]volume=${musicVol},afade=t=in:st=0:d=0.4,afade=t=out:st=${fadeOutAt}:d=1.2[ma];[va][ma]amix=inputs=2:duration=first:dropout_transition=2[aout]`;
     runOrThrow(ffmpegBin, [
       '-y',
       '-i', rawVideoPath,
       '-stream_loop', '-1', '-i', storyboard.music_path,
-      '-filter_complex', `[0:a]volume=1.0[va];[1:a]volume=${musicVol},afade=t=in:st=0:d=0.4,afade=t=out:st=${fadeOutAt}:d=1.2[ma];[va][ma]amix=inputs=2:duration=first:dropout_transition=2[aout]`,
+      '-filter_complex', filterComplex,
       '-map', '0:v',
       '-map', '[aout]',
       '-c:v', 'copy',
-      '-c:a', 'aac', '-b:a', '192k',
+      '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', '192k',
       '-movflags', '+faststart',
       videoPath,
-    ], 'Mix background music bed');
+    ], isAudioV3 ? 'Mix Audio V3 sidechain music bed' : 'Mix background music bed');
+    rmSync(rawVideoPath, { force: true });
+  } else if (isAudioV3) {
+    runOrThrow(ffmpegBin, [
+      '-y',
+      '-i', rawVideoPath,
+      '-af', 'loudnorm=I=-14.5:TP=-1.5:LRA=7',
+      '-c:v', 'copy',
+      '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', '192k',
+      '-movflags', '+faststart',
+      videoPath,
+    ], 'Master Audio V3 loudness');
     rmSync(rawVideoPath, { force: true });
   } else {
     renameSync(rawVideoPath, videoPath);

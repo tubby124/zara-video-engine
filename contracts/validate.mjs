@@ -211,6 +211,11 @@ check(
   validateContentHarness(loadJson("../director/harnesses/real-estate-sk-ab.json")),
   true,
 );
+check(
+  "director/harnesses/earth-doesnt-apply.json",
+  validateContentHarness(loadJson("../director/harnesses/earth-doesnt-apply.json")),
+  true,
+);
 
 check("invalid-missing-cover.json", validateStoryboard(loadJson("examples/invalid-missing-cover.json")), false);
 check("invalid-banned-caption.json", validateStoryboard(loadJson("examples/invalid-banned-caption.json")), false);
@@ -220,4 +225,4 @@ if (failures > 0) {
   console.error(`\n${failures} validation check(s) failed.`);
   process.exit(1);
 }
-console.log("\nAll 8 contract checks passed.");
+console.log("\nAll 9 contract checks passed.");

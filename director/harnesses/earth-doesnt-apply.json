@@ -1,0 +1,257 @@
+{
+  "schema_version": "1.0",
+  "harness_id": "earth-doesnt-apply",
+  "business_niche": "Physics-True Sci-Fi & Space Hypotheticals (Earth Doesn't Apply — 45-60s Cinematic Shorts)",
+  "markets": [
+    "Global English YouTube Shorts",
+    "Facebook Reels",
+    "TikTok Science & Sci-Fi"
+  ],
+  "audiences": [
+    "Sci-fi & space-curious viewers",
+    "What-if physics explainer fans",
+    "Cinematic space documentary viewers"
+  ],
+  "voice_rules": [
+    "ElevenLabs cinematic narrator with word-level timestamps for approved finals; Kokoro bm_george for 0-credit G1a draft review.",
+    "Story Spine: Proof <=8s -> Premise <=15s -> Tease <=20s -> Persistent Visual Device <=30s -> Paid Open Loops.",
+    "Every scientific number, temperature, pressure, and orbital claim must be sourced in the Truth Ledger before G1a.",
+    "Never mislabel a simulation as real footage: tag real NASA/ESA/NOAA media 'NASA/JPL · REAL PHOTO' and simulations 'PHYSICS SIMULATION'.",
+    "Audio V3 mastering: -14.5 LUFS, <= -1.5 dBTP, planned narration gaps so music breathes, and max 2-3 causal SFX."
+  ],
+  "banned_phrases": [
+    "shared for fun",
+    "ai-written lines",
+    "claude opus 5.5",
+    "actual footage of",
+    "scientists are shocked",
+    "you won't believe what happens next"
+  ],
+  "brokerage_or_footer": "@EarthDoesntApply · Physics-true sci-fi stories",
+  "winning_formats": [
+    {
+      "id": "what_if_cinematic_short",
+      "name": "What-If Cinematic Short",
+      "seconds_min": 45,
+      "seconds_max": 60,
+      "structure": "0-8s proof hook -> 8-15s premise -> 15-25s persistent HUD device -> 25-48s escalating physical consequences -> 48-60s payoff & loop/CTA",
+      "when_to_use": "Flagship planetary hypotheticals combining 3-5 Flow hero shots, Herk HUD cards, and real NASA stills."
+    },
+    {
+      "id": "scale_shock_short",
+      "name": "Scale Shock Short",
+      "seconds_min": 30,
+      "seconds_max": 45,
+      "structure": "Frame-0 impossible scale comparison -> Earth baseline -> extreme world physics -> survival verdict",
+      "when_to_use": "Size, gravity, wind-speed, and pressure comparisons where Herk HUD cards carry most of the visual proof."
+    },
+    {
+      "id": "nasa_proof_mythbust",
+      "name": "NASA Proof Myth-Bust",
+      "seconds_min": 35,
+      "seconds_max": 50,
+      "structure": "Common sci-fi myth -> real NASA/ESA image proof -> why physics breaks the myth -> what actually happens",
+      "when_to_use": "Debunking movie tropes (e.g., Mars terraforming, sound in space, asteroid belts) with archival proof."
+    },
+    {
+      "id": "cliffhanger_series_part",
+      "name": "Cliffhanger Series Part",
+      "seconds_min": 40,
+      "seconds_max": 55,
+      "structure": "1-beat premise recap -> next physical failure mode -> open loop payoff -> next-part hook",
+      "when_to_use": "Multi-part survival missions (Mars, Venus Cloud City, Europa) leading into long-form."
+    }
+  ],
+  "hook_formulas": [
+    "If you [extreme action] on [world], your [survival metric] fails in [exact seconds/minutes].",
+    "This real NASA photo shows why [popular sci-fi idea] breaks on [world].",
+    "At [depth/altitude] inside [world], [familiar Earth substance] behaves like [extreme physics state].",
+    "Everyone assumes [common myth] — until you check the [pressure/radiation/gravity] readout.",
+    "You have [exact countdown] before [specific physical force] ends this mission.",
+    "Earth rules stop applying the moment you cross [boundary/altitude/terminator]."
+  ],
+  "cta_keywords": [
+    {
+      "keyword": "NEXT",
+      "offer": "Comment NEXT for Part 2 of this survival simulation."
+    },
+    {
+      "keyword": "MARS",
+      "offer": "Full Mars terraforming physics breakdown and sourced ledger."
+    },
+    {
+      "keyword": "VENUS",
+      "offer": "Venus 50 km cloud-city survival specs and pressure chart."
+    },
+    {
+      "keyword": "SPACE",
+      "offer": "Next planetary 'what-if' scenario voted by viewers."
+    },
+    {
+      "keyword": "PROOF",
+      "offer": "NASA/JPL archival source links for every claim in this Short."
+    }
+  ],
+  "pain_points": [
+    {
+      "id": "what-if-we-nuked-mars",
+      "rank": 1,
+      "audience": "Sci-fi & space-curious viewers",
+      "pain": "Why detonating thermonuclear weapons at Mars's poles fails to create a breathable atmosphere.",
+      "hook_lines": [
+        "If we nuked Mars's poles tomorrow, you still couldn't take off your helmet.",
+        "NASA measured Mars's trapped CO2 — and it breaks the most famous terraforming plan."
+      ],
+      "beats": [
+        "Proof <=8s: NASA MRO/Curiosity polar cap reality vs nuclear flash simulation.",
+        "Premise + Device: Helmet Checklist HUD (Gas Supply, Lasting Warmth, Oxygen).",
+        "Consequence: Even vaporizing all accessible polar CO2 yields ~15 mbar, far below the Armstrong limit.",
+        "Payoff: Solar wind strips unshielded gas; helmet stays sealed."
+      ],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "preset:eda-cosmos",
+      "cta_keyword": "MARS",
+      "source_note": "Jakosky & Edwards 2018 Nature Astronomy Mars CO2 inventory + NASA MAVEN solar-wind stripping data"
+    },
+    {
+      "id": "venus-cloud-city-fall",
+      "rank": 2,
+      "audience": "Cinematic space documentary viewers",
+      "pain": "Why 50 km above Venus feels Earth-like in pressure yet turns deadly the moment an airship loses buoyancy.",
+      "hook_lines": [
+        "Fifty kilometers above Venus, you can stand outside in Earth-normal pressure — until you drop.",
+        "The only habitable sky in the solar system sits directly above a crushing acid furnace."
+      ],
+      "beats": [
+        "Proof <=8s: Venera/Akatsuki cloud deck view vs 1 bar, 75 C telemetry HUD.",
+        "Device: Altitude & Hull Integrity Gauge from 50 km down to 0 km.",
+        "Consequence: Sulfuric acid droplets corrode seals while descent hits 92 bar and 465 C.",
+        "Payoff: Breathable air is a lifting gas on Venus, making the habitat float."
+      ],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "preset:eda-cosmos",
+      "cta_keyword": "VENUS",
+      "source_note": "NASA Glenn HAVOC Venus 50 km altitude profile + Venera 13 surface pressure/temperature measurements"
+    },
+    {
+      "id": "enceladus-ocean-dive",
+      "rank": 3,
+      "audience": "What-if physics explainer fans",
+      "pain": "Diving through Enceladus's 20 km ice shell into a warm subsurface ocean in Saturn's shadow.",
+      "hook_lines": [
+        "Saturn's tiny ice moon hides a global liquid ocean — and shoots it into space.",
+        "One plume from Enceladus proves there's warm water beneath kilometers of solid ice."
+      ],
+      "beats": [
+        "Proof <=8s: Cassini real backlit plume photograph.",
+        "Device: Ice-Thickness & Hydrothermal Depth HUD.",
+        "Consequence: Low 0.011g gravity slows sinking while tidal flexing heats seafloor vents.",
+        "Payoff: Cassini detected molecular hydrogen and organic molecules in the plumes."
+      ],
+      "format": "nasa_proof_mythbust",
+      "recommended_style_id": "preset:eda-cosmos",
+      "cta_keyword": "PROOF",
+      "source_note": "NASA Cassini INMS plume hydrogen & silica nanoparticle detections (2015-2017)"
+    },
+    {
+      "id": "tidally-locked-eyeball-earth",
+      "rank": 4,
+      "audience": "Sci-fi & space-curious viewers",
+      "pain": "Living on a planet where the sun never moves and one hemisphere is eternal noon while the other freezes.",
+      "hook_lines": [
+        "On a tidally locked planet, noon never ends — and midnight is a wall of ice.",
+        "The only place humans could live on an eyeball world is a narrow twilight ring."
+      ],
+      "beats": [
+        "Proof <=8s: Red-dwarf habitable zone diagram + terminator horizon.",
+        "Device: Day-Side / Terminator / Night-Side Temperature HUD.",
+        "Consequence: Supersonic convective winds carry heat across the twilight ring.",
+        "Payoff: Sunset freezes in place forever along the habitable belt."
+      ],
+      "format": "scale_shock_short",
+      "recommended_style_id": "preset:eda-cosmos",
+      "cta_keyword": "SPACE",
+      "source_note": "Pierrehumbert 2011 / Turbet et al. GCM models for tidally locked M-dwarf exoplanets"
+    },
+    {
+      "id": "jupiter-core-descent",
+      "rank": 5,
+      "audience": "What-if physics explainer fans",
+      "pain": "Why you never hit a solid surface when falling into Jupiter.",
+      "hook_lines": [
+        "If you fell into Jupiter, you would never hit the ground.",
+        "At 20,000 kilometers down, Jupiter's gas squeezes into a glowing liquid metal."
+      ],
+      "beats": [
+        "Proof <=8s: NASA Juno perijove cloud-band photograph.",
+        "Device: Pressure & Phase-Transition Depth HUD (1 bar -> 2 Mbar).",
+        "Consequence: Galileo probe lost signal at 22 bar; deeper, hydrogen turns metallic.",
+        "Payoff: Density matches your suit before you ever reach a core."
+      ],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "preset:eda-cosmos",
+      "cta_keyword": "NEXT",
+      "source_note": "NASA Galileo Atmospheric Probe (1995) + Juno Mission interior gravity data"
+    },
+    {
+      "id": "mercury-terminator-sprint",
+      "rank": 6,
+      "audience": "Sci-fi & space-curious viewers",
+      "pain": "Outwalking the scorching 430 C sunrise line on Mercury.",
+      "hook_lines": [
+        "On Mercury, a human can literally outwalk the sunrise.",
+        "One step into sunlight hits 430 degrees Celsius; ten steps behind is minus 180."
+      ],
+      "beats": [
+        "Proof <=8s: NASA MESSENGER false-color Mercury surface still.",
+        "Device: Solar-Day Speed vs Thermal Gradient HUD.",
+        "Consequence: Mercury's 176-Earth-day solar day means the terminator creeps at ~3.6 km/h at the equator.",
+        "Payoff: You survive by walking forever along the dawn line."
+      ],
+      "format": "scale_shock_short",
+      "recommended_style_id": "preset:eda-cosmos",
+      "cta_keyword": "SPACE",
+      "source_note": "NASA MESSENGER mission orbital/surface thermal data"
+    },
+    {
+      "id": "trappist-1-flare-storm",
+      "rank": 7,
+      "audience": "Cinematic space documentary viewers",
+      "pain": "Why seven Earth-sized worlds packed closer than Mercury face brutal red-dwarf superflares.",
+      "hook_lines": [
+        "Seven Earth-sized planets orbit one tiny star — and each other's skies look like moons.",
+        "Their sun is dimmer than a campfire, yet its flares can strip an ocean."
+      ],
+      "beats": [
+        "Proof <=8s: JWST TRAPPIST-1b/c thermal emission finding.",
+        "Device: Flare Flux & Atmosphere Retention HUD.",
+        "Consequence: Tight 1.5-to-18-day orbits put neighboring planets huge in the sky.",
+        "Payoff: Only outer worlds with strong magnetic fields keep air."
+      ],
+      "format": "nasa_proof_mythbust",
+      "recommended_style_id": "preset:eda-cosmos",
+      "cta_keyword": "PROOF",
+      "source_note": "NASA JWST Greene et al. 2023 TRAPPIST-1b + Zieba et al. 2023 TRAPPIST-1c"
+    },
+    {
+      "id": "rogue-planet-frozen-sky",
+      "rank": 8,
+      "audience": "Cinematic space documentary viewers",
+      "pain": "Surviving on a starless planet drifting alone through interstellar darkness.",
+      "hook_lines": [
+        "No sun. No moonrise. Just a planet drifting alone between galaxies.",
+        "Even without a star, a rogue world's ocean can stay liquid for billions of years."
+      ],
+      "beats": [
+        "Proof <=8s: Starless horizon + geothermal ice fissure.",
+        "Device: Geothermal Heat vs Surface Ice Cap HUD.",
+        "Consequence: Dense hydrogen atmosphere traps radioactive core heat under kilometers of ice.",
+        "Payoff: Life huddles around black smokers under a pitch-black sky."
+      ],
+      "format": "cliffhanger_series_part",
+      "recommended_style_id": "preset:eda-cosmos",
+      "cta_keyword": "NEXT",
+      "source_note": "Stevenson 1999 Nature rogue-planet ocean retention model"
+    }
+  ]
+}

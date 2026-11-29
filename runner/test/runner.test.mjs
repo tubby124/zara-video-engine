@@ -5,7 +5,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runOnce } from '../cli.mjs';
+import { runDaemonLoop } from '../daemon.mjs';
 import { readKeychainSecret, scrubSecrets } from '../scrub.mjs';
+import { convertShotpackToStoryboard } from '../../director/shotpack-to-storyboard.mjs';
+import { validateStoryboardContract } from '../../engine/bin/contract-check.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..', '..');
@@ -353,4 +356,96 @@ test('readKeychainSecret scopes env fallback by service and scrubSecrets redacts
     if (prevFal === undefined) delete process.env.FAL_KEY;
     else process.env.FAL_KEY = prevFal;
   }
+});
+
+test('convertShotpackToStoryboard converts EDA SHOTPACK into contract-valid Kokoro draft & ElevenLabs final storyboards', () => {
+  const shotpack = {
+    series: 'What If We Nuked Mars',
+    part: 1,
+    version: 1,
+    story: {
+      logline: 'Why nuking Mars poles still leaves your helmet sealed.',
+      rule_card: { text: 'What if we nuked Mars?' },
+      vo: [
+        { id: 'V1', text: 'If we nuked Mars poles tomorrow, you still could not take off your helmet.' },
+        { id: 'V2', text: 'NASA MRO measured barely fifteen millibars of trapped CO2.' },
+      ],
+    },
+    shots: [
+      {
+        id: 'EDA_MARS_S01',
+        seconds: 5,
+        render_clip: '/tmp/flow-s01.mp4',
+        source_badge: 'PHYSICS SIMULATION',
+        on_screen_text: 'MARS POLAR BLAST',
+      },
+      {
+        id: 'EDA_MARS_S02',
+        seconds: 4,
+        proof_still: '/tmp/nasa-mro.jpg',
+        source_badge: 'NASA / JPL · REAL PHOTO',
+        hud_metric: { label: 'PRESSURE', value: '15 mbar', status: 'FAIL' },
+        motion_card: {
+          type: 'checklist',
+          title: 'HELMET CHECKLIST',
+          items: [{ label: 'Oxygen', value: '0%', checked: false }],
+        },
+      },
+    ],
+  };
+
+  const draftSb = convertShotpackToStoryboard(shotpack, { draft: true });
+  assert.deepEqual(validateStoryboardContract(draftSb), []);
+  assert.equal(draftSb.style_id, 'preset:eda-cosmos');
+  assert.equal(draftSb.voice.provider, 'kokoro');
+  assert.equal(draftSb.voice.draft, true);
+  assert.equal(draftSb.hud_mode, 'cinematic');
+  assert.equal(draftSb.audio_master, 'audio_v3');
+  assert.equal(draftSb.scenes[0].video_clip, '/tmp/flow-s01.mp4');
+  assert.equal(draftSb.scenes[1].background_image, '/tmp/nasa-mro.jpg');
+  assert.ok(draftSb.hash.startsWith('sha256:'));
+
+  const finalSb = convertShotpackToStoryboard(shotpack, { draft: false, voiceId: 'el_voice_123' });
+  assert.deepEqual(validateStoryboardContract(finalSb), []);
+  assert.equal(finalSb.voice.provider, 'elevenlabs');
+  assert.equal(finalSb.voice.voice_id, 'el_voice_123');
+  assert.equal(finalSb.voice.draft, false);
+});
+
+test('runDaemonLoop drains completed jobs immediately, sleeps on idle, and backs off on error', async () => {
+  const outcomes = [
+    { status: 'completed' },
+    { status: 'idle' },
+    new Error('network blip with secret_tok_999'),
+    { status: 'idle' },
+  ];
+  const sleeps = [];
+  const logs = [];
+  const controller = new AbortController();
+
+  let callIdx = 0;
+  const res = await runDaemonLoop({
+    serverUrl: 'https://zarastudio.hasansharif.ca',
+    token: 'secret_tok_999',
+    intervalMs: 1000,
+    maxBackoffMs: 4000,
+    maxIterations: 4,
+    signal: controller.signal,
+    logFn: (m) => logs.push(m),
+    sleepFn: async (ms) => {
+      sleeps.push(ms);
+    },
+    runOnceFn: async () => {
+      const next = outcomes[callIdx++];
+      if (next instanceof Error) throw next;
+      return next;
+    },
+  });
+
+  assert.equal(res.iterations, 4);
+  assert.equal(res.stopped, false);
+  // Iteration 1 completed -> no sleep; Iteration 2 idle -> 1000ms; Iteration 3 error -> 1000ms; Iteration 4 is last -> loop ends
+  assert.deepEqual(sleeps, [1000, 1000]);
+  assert.ok(logs.some((l) => l.includes('[REDACTED]')));
+  assert.equal(logs.some((l) => l.includes('secret_tok_999')), false);
 });

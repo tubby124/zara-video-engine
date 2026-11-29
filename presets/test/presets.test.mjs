@@ -10,10 +10,10 @@ import { validateStyleProfileContract } from '../../engine/bin/contract-check.mj
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..', '..');
 
-test('all 6 style presets pass schema, contrast >= 4.5:1, and safe_zones', () => {
+test('all 7 style presets pass schema, contrast >= 4.5:1, and safe_zones', () => {
   const { files, errors } = lintPresets();
   assert.deepEqual(errors, []);
-  assert.ok(files.length >= 6);
+  assert.ok(files.length >= 7);
   for (const expected of [
     'clean-modern.json',
     'minimal-light.json',
@@ -21,6 +21,7 @@ test('all 6 style presets pass schema, contrast >= 4.5:1, and safe_zones', () =>
     'aisa-tech.json',
     'autoglass-bold.json',
     'comic-pop.json',
+    'eda-cosmos.json',
   ]) {
     assert.ok(files.includes(expected), `Missing preset ${expected}`);
   }
@@ -63,12 +64,12 @@ test('make me a video like that builds a valid storyboard using preset:autoglass
   assert.ok(sb.hash.startsWith('sha256:'));
 });
 
-test('contracts/theme-catalog.json includes all 20 styles (6 presets + 14 GitHub themes) with WCAG >= 4.5:1', () => {
+test('contracts/theme-catalog.json includes all 21 styles (7 presets + 14 GitHub themes) with WCAG >= 4.5:1', () => {
   const catalog = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts', 'theme-catalog.json'), 'utf8'));
-  assert.equal(catalog.engine_breadth.total_styles, 20);
-  assert.equal(catalog.engine_breadth.business_presets, 6);
+  assert.equal(catalog.engine_breadth.total_styles, 21);
+  assert.equal(catalog.engine_breadth.business_presets, 7);
   assert.equal(catalog.engine_breadth.github_themes, 14);
-  assert.equal(catalog.styles.length, 20);
+  assert.equal(catalog.styles.length, 21);
   for (const entry of catalog.styles) {
     assert.deepEqual(validateStyleProfileContract(entry.profile), [], `Invalid profile for ${entry.style_id}`);
     assert.ok(contrastRatio(entry.profile.colors.accent3, entry.profile.colors.paper) >= 4.5, `${entry.style_id} title contrast < 4.5:1`);

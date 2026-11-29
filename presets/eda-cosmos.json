@@ -1,0 +1,40 @@
+{
+  "style_id": "preset:eda-cosmos",
+  "theme": "futuristic",
+  "colors": {
+    "accent": "#F59E0B",
+    "accent2": "#00E5FF",
+    "accent3": "#F8FAFC",
+    "ink": "#04070E",
+    "paper": "#060B14"
+  },
+  "fonts": {
+    "display": "Archivo Black",
+    "text": "Inter"
+  },
+  "captions": {
+    "style": "word_highlight",
+    "font": "Inter",
+    "weight": 800,
+    "color": "#F8FAFC",
+    "highlight_color": "#F59E0B",
+    "background_box": true
+  },
+  "grade": {
+    "contrast": 1.12,
+    "saturation": 1.08
+  },
+  "logo_asset_id": null,
+  "safe_zones": {
+    "top_px": 180,
+    "bottom_px": 320,
+    "left_px": 72,
+    "right_px": 72,
+    "cover_center_4x5": true
+  },
+  "cover_style": {
+    "frame_style": "hook_card",
+    "title_position": "center",
+    "badge_style": "clean_bar"
+  }
+}

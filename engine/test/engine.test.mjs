@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { writeCapabilities } from '../bin/capabilities.mjs';
 import { validateStoryboardContract, resolveStyleProfile } from '../bin/contract-check.mjs';
 import {
+  buildCaptionOverlayHtml,
   buildCoverHtml,
   buildSceneHtml,
   groupWordsIntoChunks,
@@ -405,6 +406,150 @@ test('renderStoryboard runs batched fal.ai LatentSync lip-sync for pip_video whe
     else process.env.FAL_STORAGE_BASE = prevStorage;
     if (prevQueue === undefined) delete process.env.FAL_QUEUE_BASE;
     else process.env.FAL_QUEUE_BASE = prevQueue;
+    server.close();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('preset:eda-cosmos renders cinematic HUD without SCENE N / M pill', () => {
+  const sp = resolveStyleProfile('preset:eda-cosmos');
+  assert.equal(sp.style_id, 'preset:eda-cosmos');
+  const sb = {
+    hud_mode: 'cinematic',
+    watermark: '@EarthDoesntApply',
+    cover: { title: 'What if we nuked Mars?' },
+  };
+  const scene = {
+    n: 1,
+    script: 'Mars holds barely fifteen millibars of CO2.',
+    on_screen_text: '15 MBAR LIMIT',
+    visual: 'nasa_proof_still',
+    source_badge: 'NASA / JPL · REAL PHOTO',
+    hud_metric: { label: 'SURFACE PRESSURE', value: '15 mbar', status: 'UNBREATHABLE' },
+    motion_card: {
+      type: 'checklist',
+      title: 'HELMET CHECKLIST',
+      items: [
+        { label: 'Gas supply', value: '15 mbar', checked: false },
+        { label: 'Oxygen', value: '0%', checked: false },
+      ],
+    },
+  };
+  const overlayHtml = buildCaptionOverlayHtml({
+    scene,
+    totalScenes: 3,
+    storyboard: sb,
+    styleProfile: sp,
+    chunkWords: [{ text: 'MARS' }, { text: 'HOLDS' }],
+    activeWordIndex: 0,
+  });
+  assert.equal(overlayHtml.includes('SCENE 1 / 3'), false);
+  assert.ok(overlayHtml.includes('NASA / JPL · REAL PHOTO'));
+  assert.ok(overlayHtml.includes('SURFACE PRESSURE'));
+  assert.ok(overlayHtml.includes('HELMET CHECKLIST'));
+  assert.ok(overlayHtml.includes('@EarthDoesntApply'));
+});
+
+test('EDA 3-scene Short smoke render (Flow video_clip + NASA proof + Herk motion_card + Audio V3)', async () => {
+  const outDir = join(tmpdir(), `eda-smoke-${Date.now()}`);
+  mkdirSync(outDir, { recursive: true });
+  const flowClip = join(outDir, 'flow-hero.mp4');
+  const nasaJpg = join(outDir, 'nasa-proof.jpg');
+  const musicMp3 = join(outDir, 'music.mp3');
+  const voiceMp3 = join(outDir, 'voice.mp3');
+
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=0x0b1a2e:s=720x1280:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', flowClip]).status, 0);
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=0x552211:s=1080x1920:d=1', '-frames:v', '1', nasaJpg]).status, 0);
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=4', '-q:a', '9', musicMp3]).status, 0);
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1.2', '-q:a', '9', voiceMp3]).status, 0);
+
+  const voiceB64 = readFileSync(voiceMp3).toString('base64');
+  const server = http.createServer((req, res) => {
+    const chars = ['T', 'e', 's', 't', ' ', 'b', 'e', 'a', 't'];
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      audio_base64: voiceB64,
+      alignment: {
+        characters: chars,
+        character_start_times_seconds: chars.map((_, i) => i * 0.1),
+        character_end_times_seconds: chars.map((_, i) => (i + 1) * 0.1),
+      },
+    }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+
+  const prevBase = process.env.ELEVENLABS_API_BASE;
+  const prevKey = process.env.ELEVENLABS_API_KEY;
+  try {
+    process.env.ELEVENLABS_API_BASE = `http://127.0.0.1:${server.address().port}/v1`;
+    process.env.ELEVENLABS_API_KEY = 'xi-eda-smoke-key';
+
+    const baseSb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...baseSb,
+      storyboard_id: 'sb_eda_mars_smoke',
+      style_id: 'preset:eda-cosmos',
+      hud_mode: 'cinematic',
+      audio_master: 'audio_v3',
+      watermark: '@EarthDoesntApply',
+      music_path: musicMp3,
+      voice: { provider: 'elevenlabs', voice_id: 'voice_eda_test', draft: false },
+      cover: { title: 'What if we nuked Mars?', frame_style: 'hook_card', safe_zone: 'center_4x5_in_9x16', timestamp_ms: 500 },
+      scenes: [
+        {
+          n: 1,
+          script: 'Test beat one',
+          on_screen_text: 'MARS POLES',
+          visual: 'flow_hero',
+          video_clip: flowClip,
+          source_badge: 'PHYSICS SIMULATION',
+          seconds: 1.5,
+          note: null,
+          status: 'ok',
+        },
+        {
+          n: 2,
+          script: 'Test beat two',
+          on_screen_text: 'NASA PROOF',
+          visual: 'nasa_proof_still',
+          background_image: nasaJpg,
+          source_badge: 'NASA / JPL · REAL PHOTO',
+          hud_metric: { label: 'PRESSURE', value: '15 mbar', status: 'FAIL' },
+          seconds: 1.5,
+          note: null,
+          status: 'ok',
+        },
+        {
+          n: 3,
+          script: 'Test beat three',
+          on_screen_text: 'HELMET STAYS ON',
+          visual: 'herk_hud_card',
+          motion_card: {
+            type: 'checklist',
+            title: 'HELMET CHECKLIST',
+            items: [{ label: 'Oxygen', value: '0%', checked: false }],
+          },
+          seconds: 1.5,
+          note: null,
+          status: 'ok',
+        },
+      ],
+      target_seconds: 5,
+    };
+
+    const sp = resolveStyleProfile('preset:eda-cosmos');
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile: sp, outDir: join(outDir, 'render') });
+    assert.equal(manifest.frame0_clean, true);
+    assert.equal(existsSync(manifest.video_path), true);
+    assert.equal(existsSync(manifest.cover_path), true);
+    assert.equal(existsSync(manifest.contact_sheet_path), true);
+    assert.ok(manifest.cover_bytes <= 2 * 1024 * 1024);
+    assert.equal(manifest.voice_backend, 'elevenlabs');
+  } finally {
+    if (prevBase === undefined) delete process.env.ELEVENLABS_API_BASE;
+    else process.env.ELEVENLABS_API_BASE = prevBase;
+    if (prevKey === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = prevKey;
     server.close();
     rmSync(outDir, { recursive: true, force: true });
   }

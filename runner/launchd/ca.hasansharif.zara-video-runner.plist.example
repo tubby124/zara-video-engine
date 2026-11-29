@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ca.hasansharif.zara-video-runner</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/node</string>
+    <string>/Users/macbook/projects/zara-video-engine/runner/daemon.mjs</string>
+    <string>--server</string>
+    <string>https://zarastudio.hasansharif.ca</string>
+    <string>--interval-ms</string>
+    <string>15000</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/macbook/Library/Logs/zara-video-runner/stdout.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/macbook/Library/Logs/zara-video-runner/stderr.log</string>
+</dict>
+</plist>
