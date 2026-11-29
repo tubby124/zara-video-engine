@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detectCapabilities } from './capabilities.mjs';
 import { resolveThemeVisualMeta } from './contract-check.mjs';
+import { lipsyncWithFal } from './lipsync-fal.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = resolve(__dirname, '..');
@@ -982,6 +983,10 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
   if (storyboard.voice?.provider === 'elevenlabs' && !process.env.ELEVENLABS_API_KEY) {
     throw new Error('KEY_MISSING: ELEVENLABS_API_KEY is required when voice.provider is elevenlabs');
   }
+  const wantsPipLipsync = Boolean(storyboard.pip_lipsync || storyboard.scenes.some((s) => s.pip_lipsync));
+  if (wantsPipLipsync && !process.env.FAL_KEY) {
+    throw new Error('KEY_MISSING: FAL_KEY is required when pip_lipsync is enabled');
+  }
 
   const ffmpegBin = caps.tools.ffmpeg.path || 'ffmpeg';
   const ffprobeBin = caps.tools.ffprobe.path || 'ffprobe';
@@ -1050,6 +1055,59 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
   }
 
   const anyPip = preparedScenes.some((item) => item.hasPip);
+  if (wantsPipLipsync && anyPip) {
+    const pipGroups = new Map();
+    for (const item of preparedScenes) {
+      if (!item.hasPip) continue;
+      const key = item.scene.pip_video;
+      if (!pipGroups.has(key)) pipGroups.set(key, []);
+      pipGroups.get(key).push(item);
+    }
+
+    let groupIdx = 0;
+    for (const [pipVideoPath, groupItems] of pipGroups.entries()) {
+      const idx = groupIdx++;
+      const audioListPath = join(workDir, `pip-group-${idx}-audio.txt`);
+      writeFileSync(
+        audioListPath,
+        groupItems.map((it) => `file '${it.wavPath.replace(/'/g, "'\\''")}'`).join('\n') + '\n',
+        'utf8',
+      );
+      const audioMp3Path = join(workDir, `pip-group-${idx}-audio.mp3`);
+      runOrThrow(ffmpegBin, [
+        '-y', '-f', 'concat', '-safe', '0', '-i', audioListPath,
+        '-c:a', 'libmp3lame', '-b:a', '192k',
+        audioMp3Path,
+      ], `Concatenate PiP group ${idx} audio`);
+
+      const groupDur = groupItems.reduce((sum, it) => sum + it.dur, 0);
+      const initialStartS = Number(groupItems[0].scene.pip_start_s) || 0;
+      const srcPath = join(workDir, `pip-group-${idx}-src.mp4`);
+      const startArgs = initialStartS > 0 ? ['-ss', String(initialStartS)] : [];
+      runOrThrow(ffmpegBin, [
+        '-y', '-stream_loop', '-1', ...startArgs, '-i', pipVideoPath,
+        '-t', groupDur.toFixed(2),
+        '-vf', 'scale=512:512:force_original_aspect_ratio=increase,crop=512:512,setsar=1,fps=25,format=yuv420p',
+        '-an', '-c:v', 'libx264', '-preset', 'fast', '-crf', '18',
+        srcPath,
+      ], `Prepare PiP group ${idx} base video`);
+
+      const syncedPath = join(workDir, `pip-group-${idx}-synced.mp4`);
+      await lipsyncWithFal({
+        videoPath: srcPath,
+        audioPath: audioMp3Path,
+        outPath: syncedPath,
+      });
+
+      let groupCursor = 0;
+      for (const it of groupItems) {
+        it.effectivePipVideo = syncedPath;
+        it.effectivePipStartS = Number(groupCursor.toFixed(3));
+        groupCursor += it.dur;
+      }
+    }
+  }
+
   const pipMaskPath = join(workDir, 'pip-mask.png');
   if (anyPip) {
     runOrThrow(ffmpegBin, [
@@ -1067,8 +1125,10 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     const { scene, wavPath, dur, hasVideoClip, hasBgImage, hasPip, overlayConcatPath } = item;
     const segPath = join(workDir, `scene-${scene.n}.mp4`);
     const fadeIn = scene.n > 1 ? ',fade=t=in:st=0:d=0.14' : '';
-    const pipStartArgs = Number(scene.pip_start_s) > 0 ? ['-ss', String(scene.pip_start_s)] : [];
-    const pipInputs = hasPip ? ['-stream_loop', '-1', ...pipStartArgs, '-i', scene.pip_video, '-loop', '1', '-i', pipMaskPath] : [];
+    const pipPath = item.effectivePipVideo || scene.pip_video;
+    const pipStartS = item.effectivePipVideo ? item.effectivePipStartS : (Number(scene.pip_start_s) || 0);
+    const pipStartArgs = pipStartS > 0 ? ['-ss', pipStartS.toFixed(3)] : [];
+    const pipInputs = hasPip ? ['-stream_loop', '-1', ...pipStartArgs, '-i', pipPath, '-loop', '1', '-i', pipMaskPath] : [];
     const compositeTail = hasPip
       ? `[3:v]scale=320:320:force_original_aspect_ratio=increase,crop=320:320,setsar=1,format=rgba[piprgb];[4:v]format=gray[pipm];[piprgb][pipm]alphamerge[bubble];[bg][bubble]overlay=W-w-44:430:shortest=1[bgpip];[bgpip][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`
       : `[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
@@ -1194,6 +1254,9 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     style_id: styleProfile.style_id,
     voice_provider: storyboard.voice.provider,
     voice_backend: voiceBackend,
+    pip_lipsync: wantsPipLipsync && anyPip
+      ? { enabled: true, provider: 'fal-latentsync', model: process.env.FAL_LIPSYNC_MODEL || 'fal-ai/latentsync' }
+      : { enabled: false, provider: null, model: null },
     video_path: videoPath,
     cover_path: coverJpg,
     contact_sheet_path: contactSheetPath,

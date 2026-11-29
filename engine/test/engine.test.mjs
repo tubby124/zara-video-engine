@@ -276,3 +276,136 @@ test('renderStoryboard renders circular pip_video bubble over background_image',
     rmSync(outDir, { recursive: true, force: true });
   }
 });
+
+test('renderStoryboard fails fast with KEY_MISSING when pip_lipsync is true and FAL_KEY is unset', async () => {
+  const outDir = join(tmpdir(), `pip-lipsync-missing-key-${Date.now()}`);
+  const prevFalKey = process.env.FAL_KEY;
+  delete process.env.FAL_KEY;
+  try {
+    const baseSb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...baseSb,
+      pip_lipsync: true,
+      scenes: [{ ...baseSb.scenes[0], script: 'Hello', seconds: 2 }],
+      target_seconds: 2,
+      voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+    };
+    const styleProfile = resolveStyleProfile('preset:comic-pop');
+    await assert.rejects(
+      () => renderStoryboard({ storyboard: sb, styleProfile, outDir }),
+      /KEY_MISSING: FAL_KEY is required when pip_lipsync is enabled/,
+    );
+  } finally {
+    if (prevFalKey === undefined) delete process.env.FAL_KEY;
+    else process.env.FAL_KEY = prevFalKey;
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('renderStoryboard runs batched fal.ai LatentSync lip-sync for pip_video when pip_lipsync is true', async () => {
+  const outDir = join(tmpdir(), `pip-lipsync-mock-${Date.now()}`);
+  const bgJpg = join(outDir, 'bg.jpg');
+  const pipClip = join(outDir, 'pip.mp4');
+  const syncedClip = join(outDir, 'synced.mp4');
+  mkdirSync(outDir, { recursive: true });
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=navy:s=540x960', '-frames:v', '1', bgJpg], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=orange:s=320x320:r=25', '-t', '1.5', '-pix_fmt', 'yuv420p', pipClip], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=green:s=512x512:r=25', '-t', '4.5', '-pix_fmt', 'yuv420p', syncedClip], { encoding: 'utf8' }).status, 0);
+  const syncedBytes = readFileSync(syncedClip);
+
+  let uploadCount = 0;
+  let queueSubmitCount = 0;
+
+  const server = http.createServer((req, res) => {
+    const url = req.url || '';
+    if (req.method === 'POST' && url.startsWith('/storage/upload/initiate')) {
+      uploadCount += 1;
+      const base = `http://127.0.0.1:${server.address().port}`;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        upload_url: `${base}/upload/${uploadCount}`,
+        file_url: `${base}/cdn/${uploadCount}`,
+      }));
+      return;
+    }
+    if (req.method === 'PUT' && url.startsWith('/upload/')) {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(200);
+        res.end('ok');
+      });
+      return;
+    }
+    if (req.method === 'POST' && url === '/fal-ai/latentsync') {
+      queueSubmitCount += 1;
+      const base = `http://127.0.0.1:${server.address().port}`;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        request_id: 'req_test_123',
+        status_url: `${base}/fal-ai/latentsync/requests/req_test_123/status`,
+        response_url: `${base}/fal-ai/latentsync/requests/req_test_123`,
+      }));
+      return;
+    }
+    if (req.method === 'GET' && url === '/fal-ai/latentsync/requests/req_test_123/status') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ status: 'COMPLETED' }));
+      return;
+    }
+    if (req.method === 'GET' && url === '/fal-ai/latentsync/requests/req_test_123') {
+      const base = `http://127.0.0.1:${server.address().port}`;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ video: { url: `${base}/result.mp4` } }));
+      return;
+    }
+    if (req.method === 'GET' && url === '/result.mp4') {
+      res.writeHead(200, { 'content-type': 'video/mp4' });
+      res.end(syncedBytes);
+      return;
+    }
+    res.writeHead(404);
+    res.end('not found');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+
+  const prevKey = process.env.FAL_KEY;
+  const prevStorage = process.env.FAL_STORAGE_BASE;
+  const prevQueue = process.env.FAL_QUEUE_BASE;
+  try {
+    const port = server.address().port;
+    process.env.FAL_KEY = 'fal-test-key-123';
+    process.env.FAL_STORAGE_BASE = `http://127.0.0.1:${port}/storage/upload/initiate`;
+    process.env.FAL_QUEUE_BASE = `http://127.0.0.1:${port}`;
+
+    const baseSb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...baseSb,
+      pip_lipsync: true,
+      scenes: [
+        { ...baseSb.scenes[0], n: 1, script: 'Scene one', background_image: bgJpg, pip_video: pipClip, seconds: 2 },
+        { ...baseSb.scenes[0], n: 2, script: 'Scene two', background_image: bgJpg, pip_video: pipClip, seconds: 2 },
+      ],
+      target_seconds: 4,
+      voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+    };
+    const styleProfile = resolveStyleProfile('preset:comic-pop');
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile, outDir: join(outDir, 'render') });
+
+    assert.equal(uploadCount, 2);
+    assert.equal(queueSubmitCount, 1);
+    assert.equal(manifest.pip_lipsync.enabled, true);
+    assert.equal(manifest.pip_lipsync.provider, 'fal-latentsync');
+    assert.equal(manifest.frame0_clean, true);
+    assert.equal(existsSync(manifest.video_path), true);
+    assert.ok(manifest.bytes > 10_000);
+  } finally {
+    if (prevKey === undefined) delete process.env.FAL_KEY;
+    else process.env.FAL_KEY = prevKey;
+    if (prevStorage === undefined) delete process.env.FAL_STORAGE_BASE;
+    else process.env.FAL_STORAGE_BASE = prevStorage;
+    if (prevQueue === undefined) delete process.env.FAL_QUEUE_BASE;
+    else process.env.FAL_QUEUE_BASE = prevQueue;
+    server.close();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
