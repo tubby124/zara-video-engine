@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runOnce } from '../cli.mjs';
-import { scrubSecrets } from '../scrub.mjs';
+import { readKeychainSecret, scrubSecrets } from '../scrub.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..', '..');
@@ -331,5 +331,26 @@ test('runner sends Authorization Bearer header when upload URL is a /runner/jobs
     ]);
   } finally {
     server.close();
+  }
+});
+
+test('readKeychainSecret scopes env fallback by service and scrubSecrets redacts fal Key auth', () => {
+  const prevEl = process.env.ELEVENLABS_API_KEY;
+  const prevFal = process.env.FAL_KEY;
+  try {
+    process.env.ELEVENLABS_API_KEY = 'xi-test-eleven-key-1234';
+    delete process.env.FAL_KEY;
+    assert.equal(readKeychainSecret('elevenlabs-api'), 'xi-test-eleven-key-1234');
+    assert.notEqual(readKeychainSecret('fal-api'), 'xi-test-eleven-key-1234');
+    process.env.FAL_KEY = 'fal_id_123:fal_secret_456';
+    assert.equal(readKeychainSecret('fal-api'), 'fal_id_123:fal_secret_456');
+    const scrubbed = scrubSecrets('Authorization: Key fal_id_123:fal_secret_456');
+    assert.equal(scrubbed.includes('fal_id_123:fal_secret_456'), false);
+    assert.ok(scrubbed.includes('[REDACTED]'));
+  } finally {
+    if (prevEl === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = prevEl;
+    if (prevFal === undefined) delete process.env.FAL_KEY;
+    else process.env.FAL_KEY = prevFal;
   }
 });
