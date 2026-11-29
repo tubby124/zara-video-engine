@@ -1,17 +1,27 @@
 /*
- * Zara Video Engine — Style-driven scene, cover, and video renderer
+ * Zara Video Engine — Style-driven scene, cover, B-roll, footage, and animated-caption renderer
  * Derived from ContentSkills (AGPL-3.0-only, commit 6b43068).
  * All colors and fonts are read exclusively from styleProfile (no hard-coded tokens).
  */
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detectCapabilities } from './capabilities.mjs';
 import { resolveThemeVisualMeta } from './contract-check.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const THEMES_ROOT = join(__dirname, '..', 'library', 'themes');
+const ENGINE_ROOT = resolve(__dirname, '..');
+const THEMES_ROOT = join(ENGINE_ROOT, 'library', 'themes');
+
+const FONT_FILE_CANDIDATES = {
+  'Archivo Black': ['gta6/fonts/files/Anton-Regular.ttf', 'comic/fonts/files/Anton-Regular.ttf'],
+  'Barlow Condensed': ['gta6/fonts/files/BarlowCondensed-ExtraBold.ttf'],
+  'Bangers': ['comic/fonts/files/Bangers-Regular.ttf'],
+  'Bebas Neue': ['comic/fonts/files/BebasNeue-Regular.ttf'],
+  'Inter': ['gta6/fonts/files/Poppins-SemiBold.ttf'],
+  'Manrope': ['gta6/fonts/files/Poppins-Bold.ttf'],
+};
 
 function buildLocalFontFaceCss(themeId) {
   if (!themeId) return '';
@@ -38,6 +48,30 @@ function buildLocalFontFaceCss(themeId) {
   } catch {
     return '';
   }
+}
+
+function buildPresetFontFaceCss(styleProfile) {
+  const names = [...new Set([
+    styleProfile?.fonts?.display,
+    styleProfile?.fonts?.text,
+    styleProfile?.captions?.font,
+  ].filter(Boolean))];
+  const rules = [];
+  for (const name of names) {
+    const candidates = FONT_FILE_CANDIDATES[name] || [];
+    for (const rel of candidates) {
+      const full = join(THEMES_ROOT, rel);
+      if (existsSync(full)) {
+        rules.push(`@font-face { font-family: "${name}"; src: url("file://${full}"); font-weight: 100 900; font-display: swap; }`);
+        break;
+      }
+    }
+  }
+  return rules.join('\n  ');
+}
+
+function buildCombinedFontCss(themeId, styleProfile) {
+  return [buildLocalFontFaceCss(themeId), buildPresetFontFaceCss(styleProfile)].filter(Boolean).join('\n  ');
 }
 
 function buildCardLookCss(cardType, radius, colors, textColor) {
@@ -148,23 +182,98 @@ function probeDuration(ffprobeBin, mediaPath) {
   return Number.isFinite(val) ? val : 0;
 }
 
+export function parseWordTimingsFromAlignment(alignment) {
+  const chars = alignment?.characters || [];
+  const starts = alignment?.character_start_times_seconds || [];
+  const ends = alignment?.character_end_times_seconds || [];
+  const words = [];
+  let cur = '';
+  let s0 = null;
+  let e0 = null;
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const st = Number(starts[i] ?? 0);
+    const en = Number(ends[i] ?? st);
+    if (/\s/.test(ch)) {
+      if (cur) {
+        words.push({ text: cur, start: s0 ?? 0, end: Math.max(e0 ?? 0, (s0 ?? 0) + 0.05) });
+        cur = '';
+        s0 = null;
+        e0 = null;
+      }
+      continue;
+    }
+    if (!cur) s0 = st;
+    cur += ch;
+    e0 = en;
+  }
+  if (cur) {
+    words.push({ text: cur, start: s0 ?? 0, end: Math.max(e0 ?? 0, (s0 ?? 0) + 0.05) });
+  }
+  return words;
+}
+
+export function distributeWordTimings(script, durationS) {
+  const tokens = String(script || '').trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
+  const usable = Math.max(0.4, durationS - 0.15);
+  const step = usable / tokens.length;
+  return tokens.map((text, idx) => ({
+    text,
+    start: Number((idx * step).toFixed(3)),
+    end: Number(((idx + 1) * step).toFixed(3)),
+  }));
+}
+
+export function groupWordsIntoChunks(words, maxWords = 3, maxChars = 22) {
+  const chunks = [];
+  let current = [];
+  let charCount = 0;
+  for (const w of words) {
+    const nextChars = charCount + (current.length > 0 ? 1 : 0) + w.text.length;
+    if (current.length > 0 && (current.length >= maxWords || nextChars > maxChars)) {
+      chunks.push(current);
+      current = [];
+      charCount = 0;
+    }
+    current.push(w);
+    charCount += (current.length > 1 ? 1 : 0) + w.text.length;
+    if (/[.?!,:;]$/.test(w.text) && current.length >= 1) {
+      chunks.push(current);
+      current = [];
+      charCount = 0;
+    }
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
 export function buildCoverHtml({ storyboard, styleProfile }) {
   const c = styleProfile.colors;
   const f = styleProfile.fonts;
   const cap = styleProfile.captions;
   const cover = storyboard.cover;
   const visualMeta = resolveThemeVisualMeta(styleProfile.style_id, styleProfile.theme);
-  const fontFaceCss = buildLocalFontFaceCss(visualMeta?.theme || styleProfile.theme);
-  const cardCss = buildCardLookCss(visualMeta?.look?.card, visualMeta?.look?.radius, c, pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]));
+  const fontFaceCss = buildCombinedFontCss(visualMeta?.theme || styleProfile.theme, styleProfile);
+  const textColor = pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]);
+  const cardCss = buildCardLookCss(visualMeta?.look?.card, visualMeta?.look?.radius, c, textColor);
   const isFullTheme = String(styleProfile.style_id || '').startsWith('theme:');
   const outerBg = isFullTheme && visualMeta?.frame?.background
     ? visualMeta.frame.background
     : `radial-gradient(circle at 50% 25%, ${hexToRgba(c.accent2, 0.32)}, ${c.paper} 68%)`;
   const badgeRadius = styleProfile.cover_style.badge_style === 'bold_pill' ? '999px' : '14px';
   const badgeText = storyboard.platform.replace(/_/g, ' ').toUpperCase();
-  const textColor = pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]);
   const badgeTextColor = pickHighContrast(c.accent, [c.ink, c.accent3, c.paper, cap.color]);
   const subtitleColor = pickHighContrast(c.paper, [cap.highlight_color, textColor]);
+  const bgPath = cover.background_image && existsSync(cover.background_image)
+    ? cover.background_image
+    : (storyboard.scenes?.[0]?.background_image && existsSync(storyboard.scenes[0].background_image)
+      ? storyboard.scenes[0].background_image
+      : null);
+
+  const safeBg = bgPath
+    ? `linear-gradient(160deg, ${hexToRgba(c.paper, 0.62)}, ${hexToRgba(c.paper, 0.80)})`
+    : cardCss.bg;
 
   return `<!doctype html>
 <html>
@@ -177,9 +286,22 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
     width: 1080px;
     height: 1920px;
     overflow: hidden;
+    position: relative;
     background: ${outerBg};
     color: ${textColor};
     font-family: "${f.text}", system-ui, sans-serif;
+  }
+  .bg-art {
+    position: absolute;
+    inset: 0;
+    width: 1080px;
+    height: 1920px;
+    object-fit: cover;
+  }
+  .bg-scrim {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 50% 45%, ${hexToRgba(c.paper, 0.34)}, ${hexToRgba(c.paper, 0.82)} 78%);
   }
   .safe-4x5 {
     position: absolute;
@@ -194,10 +316,10 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
     text-align: center;
     padding: 48px;
     border-radius: ${cardCss.radius};
-    background: ${cardCss.bg};
-    border: ${cardCss.border};
+    background: ${safeBg};
+    border: ${bgPath ? `4px solid ${hexToRgba(c.accent, 0.72)}` : cardCss.border};
     box-shadow: ${cardCss.shadow};
-    ${cardCss.extra}
+    ${bgPath ? '' : cardCss.extra}
   }
   .badge {
     display: inline-block;
@@ -206,31 +328,33 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
     background: ${c.accent};
     color: ${badgeTextColor};
     font-family: "${f.display}", system-ui, sans-serif;
-    font-weight: 800;
-    font-size: 30px;
+    font-weight: 900;
+    font-size: 32px;
     letter-spacing: 2px;
     margin-bottom: 44px;
+    box-shadow: 0 8px 24px ${hexToRgba(c.paper, 0.5)};
   }
   .title {
     font-family: "${f.display}", system-ui, sans-serif;
     font-weight: 900;
-    font-size: 96px;
-    line-height: 1.04;
+    font-size: 104px;
+    line-height: 1.02;
     color: ${textColor};
     margin-bottom: 32px;
-    text-shadow: 0 8px 30px ${hexToRgba(c.paper, 0.6)};
+    text-shadow: 0 8px 30px ${hexToRgba(c.paper, 0.85)};
   }
   .subtitle {
     font-family: "${f.text}", system-ui, sans-serif;
-    font-weight: 600;
-    font-size: 44px;
+    font-weight: 700;
+    font-size: 46px;
     line-height: 1.28;
     color: ${subtitleColor};
     max-width: 820px;
+    text-shadow: 0 4px 18px ${hexToRgba(c.paper, 0.8)};
   }
   .accent-bar {
-    width: 180px;
-    height: 10px;
+    width: 200px;
+    height: 12px;
     border-radius: 6px;
     background: ${c.accent2};
     margin-top: 48px;
@@ -238,6 +362,7 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
 </style>
 </head>
 <body>
+  ${bgPath ? `<img class="bg-art" src="file://${bgPath}" /><div class="bg-scrim"></div>` : ''}
   <div class="safe-4x5">
     <div class="badge">${escapeHtml(badgeText)}</div>
     <h1 class="title">${escapeHtml(cover.title)}</h1>
@@ -259,7 +384,7 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
   const captionBgColor = pickHighContrast(cap.color, [c.ink, c.paper, c.accent3]);
   const bgCaption = cap.background_box ? hexToRgba(captionBgColor, 0.85) : 'transparent';
   const visualMeta = resolveThemeVisualMeta(styleProfile.style_id, styleProfile.theme);
-  const fontFaceCss = buildLocalFontFaceCss(visualMeta?.theme || styleProfile.theme);
+  const fontFaceCss = buildCombinedFontCss(visualMeta?.theme || styleProfile.theme, styleProfile);
   const cardCss = buildCardLookCss(visualMeta?.look?.card, visualMeta?.look?.radius, c, textColor);
   const isFullTheme = String(styleProfile.style_id || '').startsWith('theme:');
   const outerBg = isFullTheme && visualMeta?.frame?.background
@@ -387,6 +512,173 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
 </html>`;
 }
 
+export function buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords = [], activeWordIndex = -1 }) {
+  const c = styleProfile.colors;
+  const f = styleProfile.fonts;
+  const cap = styleProfile.captions;
+  const safe = styleProfile.safe_zones;
+  const progressPct = Math.round((scene.n / totalScenes) * 100);
+  const textColor = pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]);
+  const badgeTextColor = pickHighContrast(c.accent, [c.ink, c.accent3, c.paper, cap.color]);
+  const outlineColor = pickHighContrast(cap.color, [c.ink, c.paper]);
+  const activeTextColor = pickHighContrast(c.paper, [cap.highlight_color, c.accent, cap.color]);
+  const visualMeta = resolveThemeVisualMeta(styleProfile.style_id, styleProfile.theme);
+  const fontFaceCss = buildCombinedFontCss(visualMeta?.theme || styleProfile.theme, styleProfile);
+  const headline = (scene.on_screen_text || '').trim();
+
+  const wordsHtml = chunkWords.map((w, idx) => {
+    const isActive = idx === activeWordIndex;
+    return `<span class="word${isActive ? ' active' : ''}">${escapeHtml(w.text)}</span>`;
+  }).join(' ');
+
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  ${fontFaceCss}
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: transparent;
+    font-family: "${f.text}", system-ui, sans-serif;
+  }
+  .top-scrim {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: ${safe.top_px + 220}px;
+    background: linear-gradient(to bottom, ${hexToRgba(c.paper, 0.82)} 0%, ${hexToRgba(c.paper, 0.38)} 60%, transparent 100%);
+  }
+  .bottom-scrim {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: ${safe.bottom_px + 420}px;
+    background: linear-gradient(to top, ${hexToRgba(c.paper, 0.88)} 0%, ${hexToRgba(c.paper, 0.52)} 58%, transparent 100%);
+  }
+  .top-hud {
+    position: absolute;
+    left: ${safe.left_px}px;
+    right: ${safe.right_px}px;
+    top: ${Math.max(48, safe.top_px - 36)}px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .top-bar {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .pill {
+    display: inline-block;
+    padding: 10px 24px;
+    border-radius: 999px;
+    background: ${hexToRgba(c.paper, 0.84)};
+    border: 2px solid ${c.accent2};
+    color: ${textColor};
+    font-family: "${f.display}", system-ui, sans-serif;
+    font-weight: 800;
+    font-size: 26px;
+    letter-spacing: 1px;
+  }
+  .progress-track {
+    flex: 1;
+    height: 10px;
+    border-radius: 999px;
+    background: ${hexToRgba(textColor, 0.22)};
+    overflow: hidden;
+  }
+  .progress-fill {
+    width: ${progressPct}%;
+    height: 100%;
+    background: ${c.accent};
+  }
+  .headline-wrap {
+    display: flex;
+    justify-content: center;
+  }
+  .headline-pill {
+    display: inline-block;
+    padding: 14px 30px;
+    border-radius: 16px;
+    background: ${c.accent};
+    color: ${badgeTextColor};
+    border: 4px solid ${outlineColor};
+    box-shadow: 6px 6px 0 ${outlineColor};
+    font-family: "${f.display}", system-ui, sans-serif;
+    font-weight: 900;
+    font-size: 40px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    text-align: center;
+  }
+  .caption-stage {
+    position: absolute;
+    left: ${safe.left_px}px;
+    right: ${safe.right_px}px;
+    bottom: ${safe.bottom_px + 60}px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    min-height: 180px;
+  }
+  .caption-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 14px 18px;
+    font-family: "${cap.font}", "${f.display}", system-ui, sans-serif;
+    font-weight: 900;
+    font-size: 76px;
+    line-height: 1.14;
+    text-transform: uppercase;
+  }
+  .word {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 14px;
+    color: ${cap.color};
+    text-shadow:
+      -4px -4px 0 ${outlineColor},
+       4px -4px 0 ${outlineColor},
+      -4px  4px 0 ${outlineColor},
+       4px  4px 0 ${outlineColor},
+       0px  8px 18px ${hexToRgba(outlineColor, 0.85)};
+  }
+  .word.active {
+    color: ${activeTextColor};
+    background: ${hexToRgba(c.paper, 0.88)};
+    border: 3px solid ${c.accent};
+    transform: scale(1.1);
+    box-shadow: 0 10px 28px ${hexToRgba(outlineColor, 0.7)};
+  }
+</style>
+</head>
+<body>
+  <div class="top-scrim"></div>
+  <div class="bottom-scrim"></div>
+  <div class="top-hud">
+    <div class="top-bar">
+      <span class="pill">SCENE ${scene.n} / ${totalScenes}</span>
+      <div class="progress-track"><div class="progress-fill"></div></div>
+    </div>
+    ${headline ? `<div class="headline-wrap"><div class="headline-pill">${escapeHtml(headline)}</div></div>` : ''}
+  </div>
+  <div class="caption-stage">
+    ${chunkWords.length > 0 ? `<div class="caption-line">${wordsHtml}</div>` : ''}
+  </div>
+</body>
+</html>`;
+}
+
 function renderHtmlToPng(chromeBin, htmlPath, pngPath) {
   runOrThrow(chromeBin, [
     '--headless=new',
@@ -397,6 +689,93 @@ function renderHtmlToPng(chromeBin, htmlPath, pngPath) {
     `--screenshot=${pngPath}`,
     `file://${htmlPath}`,
   ], `Chrome screenshot ${pngPath}`);
+}
+
+async function renderOverlayPngsWithCdp(chromeBin, tasks) {
+  if (!tasks || tasks.length === 0) return;
+  const chrome = spawn(chromeBin, [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-sandbox',
+    '--hide-scrollbars',
+    '--remote-debugging-port=0',
+    '--window-size=1080,1920',
+    'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+
+  let ws = null;
+  try {
+    const port = await new Promise((resolvePort, rejectPort) => {
+      let buf = '';
+      const timer = setTimeout(() => rejectPort(new Error('Chrome CDP port timeout')), 10_000);
+      chrome.stderr.on('data', (chunk) => {
+        buf += chunk.toString();
+        const m = buf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//);
+        if (m) {
+          clearTimeout(timer);
+          resolvePort(Number(m[1]));
+        }
+      });
+      chrome.on('exit', (code) => {
+        clearTimeout(timer);
+        rejectPort(new Error(`Chrome exited early (${code})`));
+      });
+    });
+
+    const targetsRes = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const targets = await targetsRes.json();
+    const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
+    if (!pageTarget?.webSocketDebuggerUrl) {
+      throw new Error('No Chrome CDP page target found');
+    }
+
+    ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+    await new Promise((resolveOpen, rejectOpen) => {
+      ws.addEventListener('open', resolveOpen, { once: true });
+      ws.addEventListener('error', rejectOpen, { once: true });
+    });
+
+    let nextId = 1;
+    const pending = new Map();
+    ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id && pending.has(msg.id)) {
+        const { res, rej } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) rej(new Error(msg.error.message || 'CDP error'));
+        else res(msg.result);
+      }
+    });
+
+    const sendCdp = (method, params = {}) => new Promise((res, rej) => {
+      const id = nextId++;
+      pending.set(id, { res, rej });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+    await sendCdp('Page.enable');
+    const { frameTree } = await sendCdp('Page.getFrameTree');
+    const frameId = frameTree.frame.id;
+    await sendCdp('Emulation.setDeviceMetricsOverride', {
+      width: 1080,
+      height: 1920,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await sendCdp('Emulation.setDefaultBackgroundColorOverride', {
+      color: { r: 0, g: 0, b: 0, a: 0 },
+    });
+
+    for (const task of tasks) {
+      await sendCdp('Page.setDocumentContent', { frameId, html: task.html });
+      await sendCdp('Runtime.evaluate', { expression: 'document.fonts.ready', awaitPromise: true });
+      const { data } = await sendCdp('Page.captureScreenshot', { format: 'png', omitBackground: true });
+      writeFileSync(task.pngPath, Buffer.from(data, 'base64'));
+    }
+  } finally {
+    try { ws?.close(); } catch {}
+    try { chrome.kill('SIGKILL'); } catch {}
+  }
 }
 
 async function synthesizeElevenLabsAudio({
@@ -412,35 +791,66 @@ async function synthesizeElevenLabsAudio({
   apiBase = process.env.ELEVENLABS_API_BASE || 'https://api.elevenlabs.io/v1',
 }) {
   const base = apiBase.replace(/\/$/, '');
-  const url = `${base}/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_192`;
-  const res = await fetch(url, {
+  const tsUrl = `${base}/text-to-speech/${encodeURIComponent(voiceId)}/with-timestamps?output_format=mp3_44100_192`;
+  const payload = JSON.stringify({
+    text,
+    model_id: model,
+    voice_settings: {
+      stability: 0.45,
+      similarity_boost: 0.8,
+      style: 0.2,
+      use_speaker_boost: true,
+    },
+  });
+
+  let res = await fetch(tsUrl, {
     method: 'POST',
     headers: {
       'xi-api-key': apiKey,
       'content-type': 'application/json',
-      accept: 'audio/mpeg',
+      accept: 'application/json',
     },
-    body: JSON.stringify({
-      text,
-      model_id: model,
-      voice_settings: {
-        stability: 0.45,
-        similarity_boost: 0.8,
-        style: 0.2,
-        use_speaker_boost: true,
-      },
-    }),
+    body: payload,
   });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`ElevenLabs TTS failed (HTTP ${res.status}): ${errText.slice(0, 200)}`);
-  }
+
   const mp3Path = join(workDir, `scene-${sceneN}.mp3`);
-  const audioBuf = Buffer.from(await res.arrayBuffer());
-  writeFileSync(mp3Path, audioBuf);
+  let words = [];
+
+  if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+    const json = await res.json();
+    if (!json.audio_base64) {
+      throw new Error('ElevenLabs with-timestamps response missing audio_base64');
+    }
+    writeFileSync(mp3Path, Buffer.from(json.audio_base64, 'base64'));
+    words = parseWordTimingsFromAlignment(json.alignment || json.normalized_alignment);
+  } else {
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 405) {
+        res = await fetch(`${base}/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_192`, {
+          method: 'POST',
+          headers: {
+            'xi-api-key': apiKey,
+            'content-type': 'application/json',
+            accept: 'audio/mpeg',
+          },
+          body: payload,
+        });
+      }
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`ElevenLabs TTS failed (HTTP ${res.status}): ${errText.slice(0, 200)}`);
+      }
+    }
+    const audioBuf = Buffer.from(await res.arrayBuffer());
+    writeFileSync(mp3Path, audioBuf);
+  }
+
   runOrThrow(ffmpegBin, ['-y', '-i', mp3Path, '-ar', '48000', '-ac', '2', outWav], `Convert ElevenLabs audio scene ${sceneN}`);
   const dur = probeDuration(ffprobeBin, outWav);
-  return { backend: 'elevenlabs', duration: Math.max(dur, 1) };
+  if (words.length === 0) {
+    words = distributeWordTimings(text, Math.max(dur, 1));
+  }
+  return { backend: 'elevenlabs', duration: Math.max(dur, 1), words };
 }
 
 async function synthesizeSceneAudio({ scene, storyboard, outWav, workDir, ffmpegBin, ffprobeBin, caps }) {
@@ -463,21 +873,90 @@ async function synthesizeSceneAudio({ scene, storyboard, outWav, workDir, ffmpeg
       ffmpegBin,
       ffprobeBin,
     });
-    return { backend: 'elevenlabs', duration: Math.max(el.duration, scene.seconds) };
+    const dur = el.duration >= 1.5 ? Number((el.duration + 0.35).toFixed(2)) : Math.max(el.duration, scene.seconds);
+    return { backend: 'elevenlabs', duration: dur, words: el.words };
   }
   if (caps.tools.macos_say?.available) {
     const aiffPath = outWav.replace(/\.wav$/, '.aiff');
     runOrThrow('/usr/bin/say', ['-o', aiffPath, scene.script], `macOS say scene ${scene.n}`);
     runOrThrow(ffmpegBin, ['-y', '-i', aiffPath, '-ar', '48000', '-ac', '2', outWav], `Convert audio scene ${scene.n}`);
     const dur = probeDuration(ffprobeBin, outWav);
-    return { backend: 'macos_say_draft', duration: Math.max(dur, scene.seconds) };
+    const finalDur = Math.max(dur, scene.seconds);
+    return { backend: 'macos_say_draft', duration: finalDur, words: distributeWordTimings(scene.script, finalDur) };
   }
   runOrThrow(ffmpegBin, [
-    '-y', '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo`,
+    '-y', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
     '-t', String(scene.seconds),
     outWav,
   ], `Silent audio scene ${scene.n}`);
-  return { backend: 'ffmpeg_silence_fallback', duration: scene.seconds };
+  return { backend: 'ffmpeg_silence_fallback', duration: scene.seconds, words: distributeWordTimings(scene.script, scene.seconds) };
+}
+
+function buildSceneOverlayTimeline({ scene, totalScenes, styleProfile, words, totalDur, workDir }) {
+  const chunks = groupWordsIntoChunks(words);
+  const events = [];
+  const tasks = [];
+
+  const basePng = join(workDir, `scene-${scene.n}-ov-base.png`);
+  tasks.push({
+    pngPath: basePng,
+    html: buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords: [], activeWordIndex: -1 }),
+  });
+
+  let cursor = 0;
+  let frameIdx = 0;
+  for (const chunk of chunks) {
+    for (let wi = 0; wi < chunk.length; wi++) {
+      const w = chunk[wi];
+      const nextWord = chunk[wi + 1];
+      const wStart = Math.max(cursor, Number(w.start) || cursor);
+      const rawEnd = nextWord ? Math.max(wStart + 0.05, Number(nextWord.start) || w.end) : Math.max(wStart + 0.08, Number(w.end) || wStart + 0.2);
+      const wEnd = Math.min(totalDur, rawEnd);
+
+      if (wStart - cursor > 0.04) {
+        events.push({ pngPath: basePng, duration: Number((wStart - cursor).toFixed(3)) });
+        cursor = wStart;
+      }
+      const dur = Math.max(0.04, wEnd - cursor);
+      const pngPath = join(workDir, `scene-${scene.n}-ov-${frameIdx++}.png`);
+      tasks.push({
+        pngPath,
+        html: buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords: chunk, activeWordIndex: wi }),
+      });
+      events.push({ pngPath, duration: Number(dur.toFixed(3)) });
+      cursor += dur;
+    }
+  }
+
+  if (totalDur - cursor > 0.02 || events.length === 0) {
+    events.push({ pngPath: basePng, duration: Number(Math.max(0.05, totalDur - cursor).toFixed(3)) });
+  }
+
+  const concatPath = join(workDir, `scene-${scene.n}-captions.txt`);
+  const lines = [];
+  for (const ev of events) {
+    const safePath = ev.pngPath.replace(/'/g, "'\\''");
+    lines.push(`file '${safePath}'`);
+    lines.push(`duration ${ev.duration.toFixed(3)}`);
+  }
+  lines.push(`file '${events[events.length - 1].pngPath.replace(/'/g, "'\\''")}'`);
+  writeFileSync(concatPath, lines.join('\n') + '\n', 'utf8');
+
+  return { concatPath, tasks };
+}
+
+function kenBurnsExpr(sceneN, frames) {
+  const f = Math.max(frames, 2);
+  switch (sceneN % 4) {
+    case 1:
+      return `zoompan=z='1.0+0.12*on/${f}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=1080x1920:fps=30`;
+    case 2:
+      return `zoompan=z='1.12-0.10*on/${f}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=1080x1920:fps=30`;
+    case 3:
+      return `zoompan=z='1.08':x='(iw-iw/zoom)*on/${f}':y='ih/2-(ih/zoom/2)':d=${f}:s=1080x1920:fps=30`;
+    default:
+      return `zoompan=z='1.08':x='(iw-iw/zoom)*(1-on/${f})':y='ih/2-(ih/zoom/2)':d=${f}:s=1080x1920:fps=30`;
+  }
 }
 
 export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
@@ -511,20 +990,14 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     throw new Error(`cover.jpg exceeds 2 MiB limit (${coverBytes} bytes)`);
   }
 
-  // 2. Render each scene PNG + audio + MP4 segment
-  const segmentPaths = [];
+  // 2. Synthesize audio for all scenes first (gives exact durations & word timings)
   let voiceBackend = 'kokoro';
   const totalScenes = storyboard.scenes.length;
+  const preparedScenes = [];
+  const allOverlayTasks = [];
 
   for (const scene of storyboard.scenes) {
-    const htmlPath = join(workDir, `scene-${scene.n}.html`);
-    const pngPath = join(workDir, `scene-${scene.n}.png`);
     const wavPath = join(workDir, `scene-${scene.n}.wav`);
-    const segPath = join(workDir, `scene-${scene.n}.mp4`);
-
-    writeFileSync(htmlPath, buildSceneHtml({ scene, totalScenes, storyboard, styleProfile }), 'utf8');
-    renderHtmlToPng(chromeBin, htmlPath, pngPath);
-
     const audioInfo = await synthesizeSceneAudio({
       scene,
       storyboard,
@@ -536,36 +1009,133 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     });
     voiceBackend =
       storyboard.voice?.provider === 'kokoro' && caps.modes.voice_kokoro ? 'kokoro' : audioInfo.backend;
-    const dur = Math.max(scene.seconds, audioInfo.duration);
+    const dur = audioInfo.duration;
+    const hasVideoClip = Boolean(scene.video_clip && existsSync(scene.video_clip));
+    const hasBgImage = !hasVideoClip && Boolean(scene.background_image && existsSync(scene.background_image));
+    let overlayConcatPath = null;
 
-    const eqFilter = `eq=contrast=${styleProfile.grade.contrast}:saturation=${styleProfile.grade.saturation}`;
-    runOrThrow(ffmpegBin, [
-      '-y',
-      '-loop', '1', '-i', pngPath,
-      '-i', wavPath,
-      '-t', dur.toFixed(2),
-      '-vf', `scale=1080:1920,${eqFilter},format=yuv420p`,
-      '-r', '30',
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22',
-      '-c:a', 'aac', '-b:a', '128k',
-      '-shortest',
-      segPath,
-    ], `Encode segment ${scene.n}`);
+    if (hasVideoClip || hasBgImage) {
+      const timeline = buildSceneOverlayTimeline({
+        scene,
+        totalScenes,
+        styleProfile,
+        words: audioInfo.words || [],
+        totalDur: dur,
+        workDir,
+      });
+      overlayConcatPath = timeline.concatPath;
+      allOverlayTasks.push(...timeline.tasks);
+    }
+
+    preparedScenes.push({ scene, wavPath, dur, hasVideoClip, hasBgImage, overlayConcatPath });
+  }
+
+  // 3. Batch-render all transparent animated-caption PNGs via a single Chrome CDP session
+  if (allOverlayTasks.length > 0) {
+    await renderOverlayPngsWithCdp(chromeBin, allOverlayTasks);
+  }
+
+  // 4. Encode each scene MP4 segment (real video_clip, Ken Burns B-roll, or styled card fallback)
+  const segmentPaths = [];
+  const eqFilter = `eq=contrast=${styleProfile.grade.contrast}:saturation=${styleProfile.grade.saturation}`;
+
+  for (const item of preparedScenes) {
+    const { scene, wavPath, dur, hasVideoClip, hasBgImage, overlayConcatPath } = item;
+    const segPath = join(workDir, `scene-${scene.n}.mp4`);
+    const fadeIn = scene.n > 1 ? ',fade=t=in:st=0:d=0.14' : '';
+
+    if (hasVideoClip) {
+      const startArgs = Number(scene.video_start_s) > 0 ? ['-ss', String(scene.video_start_s)] : [];
+      const filterComplex = `[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,${eqFilter}${fadeIn}[bg];[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
+      runOrThrow(ffmpegBin, [
+        '-y',
+        '-stream_loop', '-1', ...startArgs, '-i', scene.video_clip,
+        '-f', 'concat', '-safe', '0', '-i', overlayConcatPath,
+        '-i', wavPath,
+        '-filter_complex', filterComplex,
+        '-map', '[v]',
+        '-map', '2:a',
+        '-t', dur.toFixed(2),
+        '-r', '30',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+        '-c:a', 'aac', '-b:a', '128k',
+        '-shortest',
+        segPath,
+      ], `Encode video_clip segment ${scene.n}`);
+    } else if (hasBgImage) {
+      const frames = Math.max(2, Math.ceil(dur * 30));
+      const kb = kenBurnsExpr(scene.n, frames);
+      const filterComplex = `[0:v]scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,${kb},${eqFilter}${fadeIn}[bg];[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
+      runOrThrow(ffmpegBin, [
+        '-y',
+        '-i', scene.background_image,
+        '-f', 'concat', '-safe', '0', '-i', overlayConcatPath,
+        '-i', wavPath,
+        '-filter_complex', filterComplex,
+        '-map', '[v]',
+        '-map', '2:a',
+        '-t', dur.toFixed(2),
+        '-r', '30',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+        '-c:a', 'aac', '-b:a', '128k',
+        '-shortest',
+        segPath,
+      ], `Encode B-roll segment ${scene.n}`);
+    } else {
+      const htmlPath = join(workDir, `scene-${scene.n}.html`);
+      const pngPath = join(workDir, `scene-${scene.n}.png`);
+      writeFileSync(htmlPath, buildSceneHtml({ scene, totalScenes, storyboard, styleProfile }), 'utf8');
+      renderHtmlToPng(chromeBin, htmlPath, pngPath);
+      runOrThrow(ffmpegBin, [
+        '-y',
+        '-loop', '1', '-i', pngPath,
+        '-i', wavPath,
+        '-t', dur.toFixed(2),
+        '-vf', `scale=1080:1920,${eqFilter},format=yuv420p`,
+        '-r', '30',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22',
+        '-c:a', 'aac', '-b:a', '128k',
+        '-shortest',
+        segPath,
+      ], `Encode segment ${scene.n}`);
+    }
     segmentPaths.push(segPath);
   }
 
-  // 3. Concatenate segments into video.mp4
+  // 5. Concatenate segments into video.mp4 (and optionally mix ducked background music)
   const concatFile = join(workDir, 'concat.txt');
   writeFileSync(concatFile, segmentPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n') + '\n', 'utf8');
   const videoPath = join(outDir, 'video.mp4');
+  const rawVideoPath = join(workDir, 'video-raw.mp4');
   runOrThrow(ffmpegBin, [
     '-y', '-f', 'concat', '-safe', '0', '-i', concatFile,
     '-c', 'copy',
     '-movflags', '+faststart',
-    videoPath,
-  ], 'Concatenate video.mp4');
+    rawVideoPath,
+  ], 'Concatenate video-raw.mp4');
 
-  // 4. Verify Frame 0 is clean (non-black)
+  if (storyboard.music_path && existsSync(storyboard.music_path)) {
+    const rawDur = Math.max(1, probeDuration(ffprobeBin, rawVideoPath));
+    const musicVol = typeof storyboard.music_volume === 'number' ? storyboard.music_volume : 0.10;
+    const fadeOutAt = Math.max(0, rawDur - 1.2).toFixed(2);
+    runOrThrow(ffmpegBin, [
+      '-y',
+      '-i', rawVideoPath,
+      '-stream_loop', '-1', '-i', storyboard.music_path,
+      '-filter_complex', `[0:a]volume=1.0[va];[1:a]volume=${musicVol},afade=t=in:st=0:d=0.4,afade=t=out:st=${fadeOutAt}:d=1.2[ma];[va][ma]amix=inputs=2:duration=first:dropout_transition=2[aout]`,
+      '-map', '0:v',
+      '-map', '[aout]',
+      '-c:v', 'copy',
+      '-c:a', 'aac', '-b:a', '192k',
+      '-movflags', '+faststart',
+      videoPath,
+    ], 'Mix background music bed');
+    rmSync(rawVideoPath, { force: true });
+  } else {
+    renameSync(rawVideoPath, videoPath);
+  }
+
+  // 6. Verify Frame 0 is clean (non-black)
   const blackCheck = spawnSync(ffmpegBin, [
     '-i', videoPath, '-t', '0.5', '-vf', 'blackdetect=d=0.05:pix_th=0.10', '-f', 'null', '-',
   ], { encoding: 'utf8' });
@@ -574,7 +1144,7 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     throw new Error('Frame 0 failed non-black check (frame0_clean violation)');
   }
 
-  // 5. Generate contact-sheet.jpg (2x2 grid across scenes)
+  // 7. Generate contact-sheet.jpg (2x2 grid across scenes)
   const contactSheetPath = join(outDir, 'contact-sheet.jpg');
   const durationS = probeDuration(ffprobeBin, videoPath);
   const fpsSample = Math.max(0.1, 4 / Math.max(durationS, 1));

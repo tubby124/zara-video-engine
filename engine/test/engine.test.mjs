@@ -8,7 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { writeCapabilities } from '../bin/capabilities.mjs';
 import { validateStoryboardContract, resolveStyleProfile } from '../bin/contract-check.mjs';
-import { buildCoverHtml, buildSceneHtml, renderStoryboard } from '../bin/render-scene.mjs';
+import {
+  buildCoverHtml,
+  buildSceneHtml,
+  groupWordsIntoChunks,
+  parseWordTimingsFromAlignment,
+  renderStoryboard,
+} from '../bin/render-scene.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..', '..');
@@ -135,6 +141,109 @@ test('renderStoryboard calls ElevenLabs TTS endpoint when voice.provider is elev
     if (prevKey === undefined) delete process.env.ELEVENLABS_API_KEY;
     else process.env.ELEVENLABS_API_KEY = prevKey;
     server.close();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('parseWordTimingsFromAlignment and groupWordsIntoChunks produce <=3-word pop chunks', () => {
+  const alignment = {
+    characters: ['H', 'i', ' ', 'S', 'a', 's', 'k', 'a', 't', 'o', 'o', 'n', '!', ' ', 'B', 'u', 'y', ' ', 'n', 'o', 'w'],
+    character_start_times_seconds: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0],
+    character_end_times_seconds:   [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.1],
+  };
+  const words = parseWordTimingsFromAlignment(alignment);
+  assert.equal(words.length, 4);
+  assert.deepEqual(words.map((w) => w.text), ['Hi', 'Saskatoon!', 'Buy', 'now']);
+  const chunks = groupWordsIntoChunks(words, 3, 22);
+  assert.equal(chunks.length, 2);
+  assert.deepEqual(chunks[0].map((w) => w.text), ['Hi', 'Saskatoon!']);
+  assert.deepEqual(chunks[1].map((w) => w.text), ['Buy', 'now']);
+});
+
+test('renderStoryboard renders B-roll Ken Burns + ElevenLabs with-timestamps animated captions', async () => {
+  const outDir = join(tmpdir(), `broll-test-${Date.now()}`);
+  const sampleMp3 = join(outDir, 'sample.mp3');
+  const bgJpg = join(outDir, 'bg.jpg');
+  mkdirSync(outDir, { recursive: true });
+  const genAudio = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', '1.8', '-q:a', '9', sampleMp3], { encoding: 'utf8' });
+  assert.equal(genAudio.status, 0);
+  const genImg = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=purple:s=540x960', '-frames:v', '1', bgJpg], { encoding: 'utf8' });
+  assert.equal(genImg.status, 0);
+  const mp3Base64 = readFileSync(sampleMp3).toString('base64');
+
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      audio_base64: mp3Base64,
+      alignment: {
+        characters: ['H', 'e', 'l', 'l', 'o', ' ', 'Y', 'X', 'E'],
+        character_start_times_seconds: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
+        character_end_times_seconds:   [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.1],
+      },
+    }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+
+  const prevBase = process.env.ELEVENLABS_API_BASE;
+  const prevKey = process.env.ELEVENLABS_API_KEY;
+  try {
+    process.env.ELEVENLABS_API_BASE = `http://127.0.0.1:${server.address().port}/v1`;
+    process.env.ELEVENLABS_API_KEY = 'xi-mock-test-key-12345';
+
+    const baseSb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...baseSb,
+      cover: { ...baseSb.cover, background_image: bgJpg },
+      scenes: [{ ...baseSb.scenes[0], script: 'Hello YXE', background_image: bgJpg, seconds: 2 }],
+      target_seconds: 2,
+      voice: { provider: 'elevenlabs', voice_id: 'voice_clone_abc', draft: false },
+    };
+    const styleProfile = resolveStyleProfile('preset:comic-pop');
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile, outDir: join(outDir, 'render') });
+
+    assert.equal(manifest.frame0_clean, true);
+    assert.equal(manifest.voice_backend, 'elevenlabs');
+    assert.equal(existsSync(manifest.video_path), true);
+    assert.equal(existsSync(manifest.cover_path), true);
+    assert.equal(existsSync(manifest.contact_sheet_path), true);
+    assert.ok(manifest.bytes > 10_000);
+  } finally {
+    if (prevBase === undefined) delete process.env.ELEVENLABS_API_BASE;
+    else process.env.ELEVENLABS_API_BASE = prevBase;
+    if (prevKey === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = prevKey;
+    server.close();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('renderStoryboard renders real video_clip + ducked music_path with animated captions', async () => {
+  const outDir = join(tmpdir(), `clip-test-${Date.now()}`);
+  const sampleClip = join(outDir, 'clip.mp4');
+  const sampleMusic = join(outDir, 'music.mp3');
+  mkdirSync(outDir, { recursive: true });
+  const genClip = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=teal:s=540x960:r=30', '-t', '1.5', '-pix_fmt', 'yuv420p', sampleClip], { encoding: 'utf8' });
+  assert.equal(genClip.status, 0);
+  const genMusic = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-t', '2.0', '-q:a', '9', sampleMusic], { encoding: 'utf8' });
+  assert.equal(genMusic.status, 0);
+
+  try {
+    const baseSb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...baseSb,
+      music_path: sampleMusic,
+      music_volume: 0.1,
+      scenes: [{ ...baseSb.scenes[0], script: 'Real Saskatoon tour', video_clip: sampleClip, seconds: 2 }],
+      target_seconds: 2,
+      voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+    };
+    const styleProfile = resolveStyleProfile('preset:comic-pop');
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile, outDir: join(outDir, 'render') });
+
+    assert.equal(manifest.frame0_clean, true);
+    assert.equal(existsSync(manifest.video_path), true);
+    assert.ok(manifest.bytes > 10_000);
+  } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
 });
