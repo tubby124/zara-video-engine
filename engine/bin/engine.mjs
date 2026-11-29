@@ -10,7 +10,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { writeCapabilities } from './capabilities.mjs';
-import { validateStoryboardContract, resolveStyleProfile } from './contract-check.mjs';
+import { loadThemeCatalog, validateStoryboardContract, resolveStyleProfile } from './contract-check.mjs';
 import { renderStoryboard } from './render-scene.mjs';
 
 function parseFlags(args) {
@@ -31,8 +31,21 @@ async function main() {
   const flags = parseFlags(rest);
 
   if (!cmd || cmd === '--help' || cmd === '-h') {
-    console.log('Usage:\n  engine doctor [--out capabilities.json]\n  engine make --storyboard <file.json> --out <dir> [--style <file.json>]');
+    console.log('Usage:\n  engine doctor [--out capabilities.json]\n  engine catalog\n  engine make --storyboard <file.json> --out <dir> [--style <file.json>]');
     process.exit(0);
+  }
+
+  if (cmd === 'catalog') {
+    const catalog = loadThemeCatalog();
+    if (!catalog) {
+      console.error('Theme catalog not found. Run: npm run sync:catalog');
+      process.exit(1);
+    }
+    console.log(JSON.stringify({
+      engine_breadth: catalog.engine_breadth,
+      style_ids: catalog.styles.map((s) => s.style_id),
+    }, null, 2));
+    return;
   }
 
   if (cmd === 'doctor') {

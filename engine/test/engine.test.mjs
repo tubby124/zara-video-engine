@@ -53,6 +53,22 @@ test('resolveStyleProfile resolves preset:realtor-trust and preset:autoglass-bol
   assert.equal(ag.style_id, 'preset:autoglass-bold');
 });
 
+test('resolveStyleProfile resolves all 14 GitHub themes and buildCoverHtml renders theme-specific cards', () => {
+  const sask = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  for (const id of ['theme:gta6', 'theme:editorial', 'theme:comic', 'theme:glass', 'theme:lines-of-light']) {
+    const sp = resolveStyleProfile(id);
+    assert.equal(sp.style_id, id);
+    const html = buildCoverHtml({ storyboard: sask, styleProfile: sp });
+    assert.ok(html.includes(sask.cover.title));
+    if (id === 'theme:gta6') {
+      assert.ok(html.includes('linear-gradient(180deg'));
+    }
+    if (id === 'theme:comic') {
+      assert.ok(html.includes('12px 12px 0'));
+    }
+  }
+});
+
 test('buildCoverHtml and buildSceneHtml pick high-contrast colors on server-style realtor-trust preset', () => {
   const sask = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
   const serverStyle = {

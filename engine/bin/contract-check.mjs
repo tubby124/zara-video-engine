@@ -8,6 +8,26 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..', '..');
+let cachedCatalog = null;
+
+export function loadThemeCatalog() {
+  if (cachedCatalog) return cachedCatalog;
+  const catalogPath = join(REPO_ROOT, 'contracts', 'theme-catalog.json');
+  if (!existsSync(catalogPath)) return null;
+  cachedCatalog = JSON.parse(readFileSync(catalogPath, 'utf8'));
+  return cachedCatalog;
+}
+
+export function resolveThemeVisualMeta(styleId, themeFallback = null) {
+  const catalog = loadThemeCatalog();
+  if (!catalog || !Array.isArray(catalog.styles)) return null;
+  const exact = catalog.styles.find((s) => s.style_id === styleId || s.id === styleId);
+  if (exact) return exact;
+  if (themeFallback) {
+    return catalog.styles.find((s) => s.style_id === `theme:${themeFallback}` || s.id === themeFallback) || null;
+  }
+  return null;
+}
 
 export const DEFAULT_BANNED_PHRASES = [
   'shared for fun',
@@ -138,6 +158,15 @@ export function resolveStyleProfile(styleId, explicitStylePath = null) {
     const errs = validateStyleProfileContract(sp);
     if (errs.length) throw new Error(`Invalid style profile ${explicitStylePath}: ${errs.join('; ')}`);
     return sp;
+  }
+  const catalog = loadThemeCatalog();
+  if (catalog && Array.isArray(catalog.styles)) {
+    const entry = catalog.styles.find((s) => s.style_id === styleId || s.id === styleId);
+    if (entry?.profile) {
+      const errs = validateStyleProfileContract(entry.profile);
+      if (errs.length) throw new Error(`Invalid catalog style profile '${styleId}': ${errs.join('; ')}`);
+      return entry.profile;
+    }
   }
   const slug = String(styleId || 'preset:clean-modern').replace(/^preset:/, '');
   const candidate = join(REPO_ROOT, 'presets', `${slug}.json`);

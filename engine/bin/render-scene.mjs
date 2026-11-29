@@ -5,8 +5,78 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { detectCapabilities } from './capabilities.mjs';
+import { resolveThemeVisualMeta } from './contract-check.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const THEMES_ROOT = join(__dirname, '..', 'library', 'themes');
+
+function buildLocalFontFaceCss(themeId) {
+  if (!themeId) return '';
+  const fontDir = join(THEMES_ROOT, themeId, 'fonts');
+  const catPath = join(fontDir, 'catalog.json');
+  if (!existsSync(catPath)) return '';
+  try {
+    const cat = JSON.parse(readFileSync(catPath, 'utf8'));
+    const rules = [];
+    const seen = new Set();
+    for (const item of cat.items || []) {
+      if (!item.family || !item.file) continue;
+      const abs = join(fontDir, item.file);
+      if (!existsSync(abs)) continue;
+      const weight = Array.isArray(item.weights) && item.weights.length > 0 ? item.weights[0] : 400;
+      const key = `${item.family}:${weight}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const ext = item.file.split('.').pop()?.toLowerCase();
+      const format = ext === 'woff2' ? 'woff2' : ext === 'otf' ? 'opentype' : 'truetype';
+      rules.push(`@font-face { font-family: "${item.family}"; src: url("file://${abs}") format("${format}"); font-weight: ${weight}; font-style: normal; font-display: swap; }`);
+    }
+    return rules.join('\n  ');
+  } catch {
+    return '';
+  }
+}
+
+function buildCardLookCss(cardType, radius, colors, textColor) {
+  const r = Number.isFinite(radius) ? radius : 28;
+  if (cardType === 'outline') {
+    return {
+      radius: `${r}px`,
+      bg: `linear-gradient(160deg, ${hexToRgba(colors.paper, 0.94)}, ${hexToRgba(colors.paper, 0.98)})`,
+      border: `6px solid ${textColor}`,
+      shadow: `12px 12px 0 ${colors.ink}`,
+      extra: `background-image: radial-gradient(${hexToRgba(colors.accent, 0.14)} 2px, transparent 2px); background-size: 18px 18px;`,
+    };
+  }
+  if (cardType === 'paper') {
+    return {
+      radius: `${Math.min(r, 12)}px`,
+      bg: colors.paper,
+      border: `2px solid ${hexToRgba(textColor, 0.25)}`,
+      shadow: `0 18px 42px ${hexToRgba(colors.ink, 0.16)}`,
+      extra: '',
+    };
+  }
+  if (cardType === 'glass') {
+    return {
+      radius: `${r}px`,
+      bg: `linear-gradient(155deg, ${hexToRgba(colors.paper, 0.78)}, ${hexToRgba(colors.paper, 0.9)})`,
+      border: `2px solid ${hexToRgba(colors.accent, 0.6)}`,
+      shadow: `0 24px 64px ${hexToRgba(colors.accent, 0.22)}`,
+      extra: 'backdrop-filter: blur(18px);',
+    };
+  }
+  return {
+    radius: `${r}px`,
+    bg: `linear-gradient(160deg, ${hexToRgba(colors.paper, 0.86)}, ${hexToRgba(colors.paper, 0.96)})`,
+    border: `3px solid ${hexToRgba(colors.accent, 0.45)}`,
+    shadow: `0 28px 80px ${hexToRgba(colors.paper, 0.7)}`,
+    extra: '',
+  };
+}
 
 function hexLuminance(hex) {
   const clean = String(hex).replace('#', '');
@@ -83,6 +153,13 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
   const f = styleProfile.fonts;
   const cap = styleProfile.captions;
   const cover = storyboard.cover;
+  const visualMeta = resolveThemeVisualMeta(styleProfile.style_id, styleProfile.theme);
+  const fontFaceCss = buildLocalFontFaceCss(visualMeta?.theme || styleProfile.theme);
+  const cardCss = buildCardLookCss(visualMeta?.look?.card, visualMeta?.look?.radius, c, pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]));
+  const isFullTheme = String(styleProfile.style_id || '').startsWith('theme:');
+  const outerBg = isFullTheme && visualMeta?.frame?.background
+    ? visualMeta.frame.background
+    : `radial-gradient(circle at 50% 25%, ${hexToRgba(c.accent2, 0.32)}, ${c.paper} 68%)`;
   const badgeRadius = styleProfile.cover_style.badge_style === 'bold_pill' ? '999px' : '14px';
   const badgeText = storyboard.platform.replace(/_/g, ' ').toUpperCase();
   const textColor = pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]);
@@ -94,12 +171,13 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
 <head>
 <meta charset="utf-8" />
 <style>
+  ${fontFaceCss}
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 1080px;
     height: 1920px;
     overflow: hidden;
-    background: radial-gradient(circle at 50% 25%, ${hexToRgba(c.accent2, 0.32)}, ${c.paper} 68%);
+    background: ${outerBg};
     color: ${textColor};
     font-family: "${f.text}", system-ui, sans-serif;
   }
@@ -115,10 +193,11 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
     align-items: center;
     text-align: center;
     padding: 48px;
-    border-radius: 36px;
-    background: linear-gradient(160deg, ${hexToRgba(c.paper, 0.86)}, ${hexToRgba(c.paper, 0.96)});
-    border: 3px solid ${hexToRgba(c.accent, 0.45)};
-    box-shadow: 0 28px 80px ${hexToRgba(c.paper, 0.7)};
+    border-radius: ${cardCss.radius};
+    background: ${cardCss.bg};
+    border: ${cardCss.border};
+    box-shadow: ${cardCss.shadow};
+    ${cardCss.extra}
   }
   .badge {
     display: inline-block;
@@ -179,18 +258,26 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
   const badgeTextColor = pickHighContrast(c.accent, [c.ink, c.accent3, c.paper, cap.color]);
   const captionBgColor = pickHighContrast(cap.color, [c.ink, c.paper, c.accent3]);
   const bgCaption = cap.background_box ? hexToRgba(captionBgColor, 0.85) : 'transparent';
+  const visualMeta = resolveThemeVisualMeta(styleProfile.style_id, styleProfile.theme);
+  const fontFaceCss = buildLocalFontFaceCss(visualMeta?.theme || styleProfile.theme);
+  const cardCss = buildCardLookCss(visualMeta?.look?.card, visualMeta?.look?.radius, c, textColor);
+  const isFullTheme = String(styleProfile.style_id || '').startsWith('theme:');
+  const outerBg = isFullTheme && visualMeta?.frame?.background
+    ? visualMeta.frame.background
+    : `linear-gradient(175deg, ${c.paper} 0%, ${hexToRgba(c.paper, 0.96)} 100%)`;
 
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <style>
+  ${fontFaceCss}
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 1080px;
     height: 1920px;
     overflow: hidden;
-    background: linear-gradient(175deg, ${c.paper} 0%, ${hexToRgba(c.paper, 0.96)} 100%);
+    background: ${outerBg};
     color: ${textColor};
     font-family: "${f.text}", system-ui, sans-serif;
   }
@@ -239,11 +326,12 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     background: ${c.accent};
   }
   .hero-card {
-    background: ${hexToRgba(c.paper, 0.92)};
-    border: 3px solid ${hexToRgba(c.accent, 0.55)};
-    border-radius: 32px;
+    background: ${cardCss.bg};
+    border: ${cardCss.border};
+    border-radius: ${cardCss.radius};
     padding: 56px 48px;
-    box-shadow: 0 24px 64px ${hexToRgba(c.paper, 0.55)};
+    box-shadow: ${cardCss.shadow};
+    ${cardCss.extra}
     text-align: center;
   }
   .visual-tag {

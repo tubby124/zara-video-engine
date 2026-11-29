@@ -11,6 +11,7 @@
   },
   "scripts": {
     "validate:contracts": "node contracts/validate.mjs",
+    "sync:catalog": "node presets/sync-catalog.mjs",
     "doctor": "node engine/bin/engine.mjs doctor",
     "lint:styles": "node presets/lint-style.mjs",
     "test:engine": "node --test engine/test/engine.test.mjs",
