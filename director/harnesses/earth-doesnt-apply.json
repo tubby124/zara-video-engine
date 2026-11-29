@@ -13,7 +13,7 @@
     "Cinematic space documentary viewers"
   ],
   "voice_rules": [
-    "ElevenLabs cinematic narrator with word-level timestamps for approved finals; Kokoro bm_george for 0-credit G1a draft review.",
+    "ElevenLabs Brian (nPczCjzI2devNBz1zQrb) with word-level timestamps for approved finals; Kokoro bm_george for 0-credit G1a draft review.",
     "Story Spine: Proof <=8s -> Premise <=15s -> Tease <=20s -> Persistent Visual Device <=30s -> Paid Open Loops.",
     "Every scientific number, temperature, pressure, and orbital claim must be sourced in the Truth Ledger before G1a.",
     "Never mislabel a simulation as real footage: tag real NASA/ESA/NOAA media 'NASA/JPL · REAL PHOTO' and simulations 'PHYSICS SIMULATION'.",
@@ -51,7 +51,7 @@
       "seconds_min": 35,
       "seconds_max": 50,
       "structure": "Common sci-fi myth -> real NASA/ESA image proof -> why physics breaks the myth -> what actually happens",
-      "when_to_use": "Debunking movie tropes (e.g., Mars terraforming, sound in space, asteroid belts) with archival proof."
+      "when_to_use": "Debunking movie tropes (sound in space, open visor, asteroid belts) with archival proof."
     },
     {
       "id": "cliffhanger_series_part",
@@ -59,7 +59,7 @@
       "seconds_min": 40,
       "seconds_max": 55,
       "structure": "1-beat premise recap -> next physical failure mode -> open loop payoff -> next-part hook",
-      "when_to_use": "Multi-part survival missions (Mars, Venus Cloud City, Europa) leading into long-form."
+      "when_to_use": "Multi-part survival missions and archival probe logs."
     }
   ],
   "hook_formulas": [
@@ -71,85 +71,46 @@
     "Earth rules stop applying the moment you cross [boundary/altitude/terminator]."
   ],
   "cta_keywords": [
-    {
-      "keyword": "NEXT",
-      "offer": "Comment NEXT for Part 2 of this survival simulation."
-    },
-    {
-      "keyword": "MARS",
-      "offer": "Full Mars terraforming physics breakdown and sourced ledger."
-    },
-    {
-      "keyword": "VENUS",
-      "offer": "Venus 50 km cloud-city survival specs and pressure chart."
-    },
-    {
-      "keyword": "SPACE",
-      "offer": "Next planetary 'what-if' scenario voted by viewers."
-    },
-    {
-      "keyword": "PROOF",
-      "offer": "NASA/JPL archival source links for every claim in this Short."
-    }
+    { "keyword": "JUPITER", "offer": "Next extreme-world drop voted by viewers." },
+    { "keyword": "VENUS", "offer": "Venus 50 km cloud-city survival specs and pressure chart." },
+    { "keyword": "SPACE", "offer": "Next planetary 'what-if' scenario." },
+    { "keyword": "PROOF", "offer": "NASA/ESA archival source links for every claim in this Short." },
+    { "keyword": "NEXT", "offer": "Part 2 of this survival simulation." }
   ],
   "pain_points": [
     {
-      "id": "what-if-we-nuked-mars",
+      "id": "jupiter-core-descent",
       "rank": 1,
       "audience": "Sci-fi & space-curious viewers",
-      "pain": "Why detonating thermonuclear weapons at Mars's poles fails to create a breathable atmosphere.",
-      "hook_lines": [
-        "If we nuked Mars's poles tomorrow, you still couldn't take off your helmet.",
-        "NASA measured Mars's trapped CO2 — and it breaks the most famous terraforming plan."
-      ],
-      "beats": [
-        "Proof <=8s: NASA MRO/Curiosity polar cap reality vs nuclear flash simulation.",
-        "Premise + Device: Helmet Checklist HUD (Gas Supply, Lasting Warmth, Oxygen).",
-        "Consequence: Even vaporizing all accessible polar CO2 yields ~15 mbar, far below the Armstrong limit.",
-        "Payoff: Solar wind strips unshielded gas; helmet stays sealed."
-      ],
+      "pain": "Why you never hit a solid surface when falling into Jupiter.",
+      "hook_lines": ["If you jumped into Jupiter today, you would fall forever — and never hit the ground."],
+      "beats": ["Juno ammonia clouds", "Galileo probe dies at 22 bar / 153 C", "Supercritical fluid transition", "Float above liquid metallic hydrogen ocean"],
       "format": "what_if_cinematic_short",
       "recommended_style_id": "preset:eda-cosmos",
-      "cta_keyword": "MARS",
-      "source_note": "Jakosky & Edwards 2018 Nature Astronomy Mars CO2 inventory + NASA MAVEN solar-wind stripping data"
+      "cta_keyword": "JUPITER",
+      "source_note": "NASA Galileo Atmospheric Probe (1995) + Juno Mission interior gravity data"
     },
     {
       "id": "venus-cloud-city-fall",
       "rank": 2,
       "audience": "Cinematic space documentary viewers",
       "pain": "Why 50 km above Venus feels Earth-like in pressure yet turns deadly the moment an airship loses buoyancy.",
-      "hook_lines": [
-        "Fifty kilometers above Venus, you can stand outside in Earth-normal pressure — until you drop.",
-        "The only habitable sky in the solar system sits directly above a crushing acid furnace."
-      ],
-      "beats": [
-        "Proof <=8s: Venera/Akatsuki cloud deck view vs 1 bar, 75 C telemetry HUD.",
-        "Device: Altitude & Hull Integrity Gauge from 50 km down to 0 km.",
-        "Consequence: Sulfuric acid droplets corrode seals while descent hits 92 bar and 465 C.",
-        "Payoff: Breathable air is a lifting gas on Venus, making the habitat float."
-      ],
+      "hook_lines": ["Fifty kilometers above Venus, you can stand outside in Earth-normal pressure — until you drop."],
+      "beats": ["50 km 1 bar / 75 C deck", "Breathable air acts as lifting gas", "Sulfuric acid cloud corrosion", "92 bar / 465 C surface crush"],
       "format": "what_if_cinematic_short",
       "recommended_style_id": "preset:eda-cosmos",
       "cta_keyword": "VENUS",
-      "source_note": "NASA Glenn HAVOC Venus 50 km altitude profile + Venera 13 surface pressure/temperature measurements"
+      "source_note": "NASA Glenn HAVOC Venus 50 km altitude profile + Venera 13 measurements"
     },
     {
       "id": "enceladus-ocean-dive",
       "rank": 3,
       "audience": "What-if physics explainer fans",
       "pain": "Diving through Enceladus's 20 km ice shell into a warm subsurface ocean in Saturn's shadow.",
-      "hook_lines": [
-        "Saturn's tiny ice moon hides a global liquid ocean — and shoots it into space.",
-        "One plume from Enceladus proves there's warm water beneath kilometers of solid ice."
-      ],
-      "beats": [
-        "Proof <=8s: Cassini real backlit plume photograph.",
-        "Device: Ice-Thickness & Hydrothermal Depth HUD.",
-        "Consequence: Low 0.011g gravity slows sinking while tidal flexing heats seafloor vents.",
-        "Payoff: Cassini detected molecular hydrogen and organic molecules in the plumes."
-      ],
+      "hook_lines": ["Saturn's tiny ice moon hides a global liquid ocean — and shoots it straight into space."],
+      "beats": ["Cassini backlit plume photo", "20 km ice shell & 0.011g gravity", "Hydrothermal seafloor vents", "Molecular hydrogen & organics detected"],
       "format": "nasa_proof_mythbust",
-      "recommended_style_id": "preset:eda-cosmos",
+      "recommended_style_id": "theme:lines-of-light",
       "cta_keyword": "PROOF",
       "source_note": "NASA Cassini INMS plume hydrogen & silica nanoparticle detections (2015-2017)"
     },
@@ -158,100 +119,264 @@
       "rank": 4,
       "audience": "Sci-fi & space-curious viewers",
       "pain": "Living on a planet where the sun never moves and one hemisphere is eternal noon while the other freezes.",
-      "hook_lines": [
-        "On a tidally locked planet, noon never ends — and midnight is a wall of ice.",
-        "The only place humans could live on an eyeball world is a narrow twilight ring."
-      ],
-      "beats": [
-        "Proof <=8s: Red-dwarf habitable zone diagram + terminator horizon.",
-        "Device: Day-Side / Terminator / Night-Side Temperature HUD.",
-        "Consequence: Supersonic convective winds carry heat across the twilight ring.",
-        "Payoff: Sunset freezes in place forever along the habitable belt."
-      ],
-      "format": "scale_shock_short",
-      "recommended_style_id": "preset:eda-cosmos",
+      "hook_lines": ["On an eyeball planet, noon never ends — and midnight is a permanent wall of ice."],
+      "beats": ["Red-dwarf tidal locking", "Permanent sub-stellar ocean", "Supersonic terminator winds", "Habitable twilight ring"],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "theme:horror",
       "cta_keyword": "SPACE",
       "source_note": "Pierrehumbert 2011 / Turbet et al. GCM models for tidally locked M-dwarf exoplanets"
     },
     {
-      "id": "jupiter-core-descent",
+      "id": "venera-13-127-minutes",
       "rank": 5,
+      "audience": "Cinematic space documentary viewers",
+      "pain": "The true 1982 mission log of the only spacecraft to send back color photos and sound from Venus before melting.",
+      "hook_lines": ["In 1982, a Soviet lander survived 127 minutes in a 465-degree Venus furnace — and recorded the wind."],
+      "beats": ["Titanium pressure sphere descent", "92 bar / 465 C landing", "First color surface panorama", "Signal lost as electronics cooked"],
+      "format": "cliffhanger_series_part",
+      "recommended_style_id": "theme:historical",
+      "cta_keyword": "PROOF",
+      "source_note": "Soviet Venera 13 (March 1, 1982) telemetry: 127 min survival at 465 C, 89-92 bar"
+    },
+    {
+      "id": "hd-189733b-glass-rain",
+      "rank": 6,
       "audience": "What-if physics explainer fans",
-      "pain": "Why you never hit a solid surface when falling into Jupiter.",
-      "hook_lines": [
-        "If you fell into Jupiter, you would never hit the ground.",
-        "At 20,000 kilometers down, Jupiter's gas squeezes into a glowing liquid metal."
-      ],
-      "beats": [
-        "Proof <=8s: NASA Juno perijove cloud-band photograph.",
-        "Device: Pressure & Phase-Transition Depth HUD (1 bar -> 2 Mbar).",
-        "Consequence: Galileo probe lost signal at 22 bar; deeper, hydrogen turns metallic.",
-        "Payoff: Density matches your suit before you ever reach a core."
-      ],
+      "pain": "Why a deep cobalt-blue exoplanet rains molten glass sideways at 7 times the speed of sound.",
+      "hook_lines": ["That peaceful blue planet isn't water — it rains melted glass sideways at 8,700 kilometers per hour."],
+      "beats": ["Hubble deep-blue silicate scattering", "930 C+ dayside atmosphere", "8,700 km/h supersonic winds", "Horizontal molten glass storm"],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "theme:horror",
+      "cta_keyword": "SPACE",
+      "source_note": "NASA Hubble / Spitzer HD 189733b albedo & HARPS wind-speed observations"
+    },
+    {
+      "id": "neutron-star-teaspoon",
+      "rank": 7,
+      "audience": "What-if physics explainer fans",
+      "pain": "What happens if a single teaspoon of neutron star matter appeared on Earth.",
+      "hook_lines": ["A single teaspoon of a neutron star weighs as much as Mount Everest — and it wouldn't sit on your table."],
+      "beats": ["City-sized collapsed star core", "10^17 kg/m^3 nuclear density", "Sinks straight through Earth's crust", "Unbinding energy flash if uncompressed"],
+      "format": "scale_shock_short",
+      "recommended_style_id": "theme:lines-of-light",
+      "cta_keyword": "SPACE",
+      "source_note": "NASA NICER neutron star mass-radius density benchmarks (~10^17 kg/m^3)"
+    },
+    {
+      "id": "titan-cardboard-wings",
+      "rank": 8,
+      "audience": "Sci-fi & space-curious viewers",
+      "pain": "Why a human wearing strap-on wings on Saturn's moon Titan could fly like a bird.",
+      "hook_lines": ["On Saturn's moon Titan, you could strap on cardboard wings, flap your arms, and actually fly."],
+      "beats": ["0.14g low gravity", "1.45 bar dense nitrogen air", "4x thicker atmosphere than Earth", "Powered human flight math"],
       "format": "what_if_cinematic_short",
       "recommended_style_id": "preset:eda-cosmos",
-      "cta_keyword": "NEXT",
-      "source_note": "NASA Galileo Atmospheric Probe (1995) + Juno Mission interior gravity data"
-    },
-    {
-      "id": "mercury-terminator-sprint",
-      "rank": 6,
-      "audience": "Sci-fi & space-curious viewers",
-      "pain": "Outwalking the scorching 430 C sunrise line on Mercury.",
-      "hook_lines": [
-        "On Mercury, a human can literally outwalk the sunrise.",
-        "One step into sunlight hits 430 degrees Celsius; ten steps behind is minus 180."
-      ],
-      "beats": [
-        "Proof <=8s: NASA MESSENGER false-color Mercury surface still.",
-        "Device: Solar-Day Speed vs Thermal Gradient HUD.",
-        "Consequence: Mercury's 176-Earth-day solar day means the terminator creeps at ~3.6 km/h at the equator.",
-        "Payoff: You survive by walking forever along the dawn line."
-      ],
-      "format": "scale_shock_short",
-      "recommended_style_id": "preset:eda-cosmos",
       "cta_keyword": "SPACE",
-      "source_note": "NASA MESSENGER mission orbital/surface thermal data"
+      "source_note": "NASA/ESA Cassini-Huygens Titan surface pressure (1.45 bar) & gravity (1.352 m/s^2)"
     },
     {
-      "id": "trappist-1-flare-storm",
-      "rank": 7,
+      "id": "55-cancri-e-lava-world",
+      "rank": 9,
       "audience": "Cinematic space documentary viewers",
+      "pain": "Standing over a planet-wide magma ocean whose sky is made of vaporized rock.",
+      "hook_lines": ["JWST just confirmed a rocky world covered in a global magma ocean — with a sky made of vaporized stone."],
+      "beats": ["0.015 AU blisteringly tight orbit", "2,400 C dayside lava sea", "JWST secondary-eclipse atmosphere signal", "Silicate-vapor clouds"],
+      "format": "nasa_proof_mythbust",
+      "recommended_style_id": "theme:psychedelic",
+      "cta_keyword": "PROOF",
+      "source_note": "Hu et al. 2024 Nature JWST MIRI thermal emission spectrum of 55 Cancri e"
+    },
+    {
+      "id": "europa-ice-dive",
+      "rank": 10,
+      "audience": "Sci-fi & space-curious viewers",
+      "pain": "Why Jupiter's radiation fries you on Europa's surface before you can even drill to its ocean.",
+      "hook_lines": ["Europa holds twice as much liquid water as Earth — but standing on the ice kills you in hours."],
+      "beats": ["Juno/Galileo fractured ice ridges", "5.4 Sv/day Jupiter radiation belt", "15-25 km ice crust barrier", "100 km deep dark global ocean"],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "preset:eda-cosmos",
+      "cta_keyword": "JUPITER",
+      "source_note": "NASA Europa Clipper radiation environment & Galileo magnetometer ocean data"
+    },
+    {
+      "id": "moon-swimming-pool-dolphin",
+      "rank": 11,
+      "audience": "What-if physics explainer fans",
+      "pain": "Why swimming in a lunar pool lets you leap out of the water like a dolphin and walk on water briefly.",
+      "hook_lines": ["If you built a swimming pool on the Moon, a human could jump out of the water like a dolphin."],
+      "beats": ["0.165g lunar gravity vs same water density", "Buoyancy stays identical", "Giant slow-motion waves", "Dolphin-leap physics"],
+      "format": "scale_shock_short",
+      "recommended_style_id": "theme:lines-of-light",
+      "cta_keyword": "SPACE",
+      "source_note": "Minetti et al. 2012 PLOS ONE human water-running & buoyancy scaling in 0.165g"
+    },
+    {
+      "id": "wasp-76b-iron-rain",
+      "rank": 12,
+      "audience": "Cinematic space documentary viewers",
+      "pain": "A tidally locked ultra-hot Jupiter where steel vaporizes at noon and falls as liquid iron rain at dusk.",
+      "hook_lines": ["On WASP-76b, noon is hot enough to boil iron — and sunset rains molten metal droplets."],
+      "beats": ["2,400 C dayside iron vapor", "18,000 km/h terminator winds", "Iron condenses at cooler night edge", "VLT ESPRESSO iron-line asymmetry"],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "theme:horror",
+      "cta_keyword": "SPACE",
+      "source_note": "Ehrenreich et al. 2020 Nature VLT ESPRESSO iron condensation on WASP-76b"
+    },
+    {
+      "id": "huygens-titan-landing-2005",
+      "rank": 13,
+      "audience": "Cinematic space documentary viewers",
+      "pain": "The farthest human landing in history: parachuting onto Titan's -179 C methane-soaked riverbed.",
+      "hook_lines": ["In 2005, a probe landed a billion kilometers from Earth — onto rocks made of solid water ice."],
+      "beats": ["2.5-hour orange-haze parachute drop", "-179 C liquid methane damp sand", "Rounded water-ice cobbles", "72-minute surface transmission"],
+      "format": "cliffhanger_series_part",
+      "recommended_style_id": "theme:historical",
+      "cta_keyword": "PROOF",
+      "source_note": "ESA/NASA Huygens Probe landing log (January 14, 2005)"
+    },
+    {
+      "id": "tres-2b-darker-than-coal",
+      "rank": 14,
+      "audience": "Sci-fi & space-curious viewers",
+      "pain": "Why an exoplanet absorbs over 99% of all light hitting it, appearing blacker than fresh acrylic paint.",
+      "hook_lines": ["Scientists found a planet darker than coal — it swallows 99 percent of every photon that hits it."],
+      "beats": ["Kepler <1% geometric albedo", "No reflective ammonia clouds at 980 C", "Vaporized sodium & potassium absorbers", "Eerie faint deep-crimson thermal glow"],
+      "format": "nasa_proof_mythbust",
+      "recommended_style_id": "theme:horror",
+      "cta_keyword": "PROOF",
+      "source_note": "Kipping & Spiegel 2011 MNRAS Kepler measurement of TrES-2b (<1% albedo)"
+    },
+    {
+      "id": "ltt-9779b-mirror-planet",
+      "rank": 15,
+      "audience": "What-if physics explainer fans",
+      "pain": "How a Neptune-sized world survives 19-hour orbits by wrapping itself in reflective metallic silicate clouds.",
+      "hook_lines": ["This planet orbits so close to its star a year lasts 19 hours — yet metallic clouds turn it into a giant mirror."],
+      "beats": ["19-hour ultra-short orbit", "2,000 C dayside furnace", "ESA Cheops 80% albedo mirror reading", "Titanium-silicate cloud shield"],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "theme:lines-of-light",
+      "cta_keyword": "PROOF",
+      "source_note": "Hoyer et al. 2023 Astronomy & Astrophysics ESA Cheops LTT 9779b (~80% albedo)"
+    },
+    {
+      "id": "rogue-planet-frozen-sky",
+      "rank": 16,
+      "audience": "Cinematic space documentary viewers",
+      "pain": "Surviving on a starless planet drifting alone through interstellar darkness.",
+      "hook_lines": ["No sun. No moonrise. Just a planet drifting alone between stars — with a warm liquid ocean."],
+      "beats": ["Starless pitch-black horizon", "Dense hydrogen greenhouse blanket", "Radioactive core geothermal vents", "Kilometer-thick ice roof"],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "theme:horror",
+      "cta_keyword": "NEXT",
+      "source_note": "Stevenson 1999 Nature rogue-planet ocean retention model"
+    },
+    {
+      "id": "trappist-1-seven-earths",
+      "rank": 17,
+      "audience": "Sci-fi & space-curious viewers",
       "pain": "Why seven Earth-sized worlds packed closer than Mercury face brutal red-dwarf superflares.",
-      "hook_lines": [
-        "Seven Earth-sized planets orbit one tiny star — and each other's skies look like moons.",
-        "Their sun is dimmer than a campfire, yet its flares can strip an ocean."
-      ],
-      "beats": [
-        "Proof <=8s: JWST TRAPPIST-1b/c thermal emission finding.",
-        "Device: Flare Flux & Atmosphere Retention HUD.",
-        "Consequence: Tight 1.5-to-18-day orbits put neighboring planets huge in the sky.",
-        "Payoff: Only outer worlds with strong magnetic fields keep air."
-      ],
+      "hook_lines": ["Seven Earth-sized planets orbit one tiny star — and neighboring worlds look bigger than our Moon."],
+      "beats": ["1.5-to-18-day packed orbits", "Giant neighboring planets in the sky", "JWST TRAPPIST-1b/c bare-rock thermal findings", "Red-dwarf flare stripping"],
       "format": "nasa_proof_mythbust",
       "recommended_style_id": "preset:eda-cosmos",
       "cta_keyword": "PROOF",
       "source_note": "NASA JWST Greene et al. 2023 TRAPPIST-1b + Zieba et al. 2023 TRAPPIST-1c"
     },
     {
-      "id": "rogue-planet-frozen-sky",
-      "rank": 8,
+      "id": "uranus-neptune-diamond-rain",
+      "rank": 18,
+      "audience": "What-if physics explainer fans",
+      "pain": "How crushing methane deep inside Uranus and Neptune squeezes carbon into falling diamond hail.",
+      "hook_lines": ["Eight thousand kilometers inside Neptune, methane snaps apart — and rains solid diamonds."],
+      "beats": ["Methane ice-giant mantle", "Hundreds of gigapascals + 5,000 K", "SLAC X-ray laser lab proof", "Sinking diamond hailstorm"],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "theme:psychedelic",
+      "cta_keyword": "SPACE",
+      "source_note": "Kraus et al. 2017 Nature Astronomy SLAC diamond-precipitation experiment"
+    },
+    {
+      "id": "voyager-1-pale-blue-dot",
+      "rank": 19,
       "audience": "Cinematic space documentary viewers",
-      "pain": "Surviving on a starless planet drifting alone through interstellar darkness.",
-      "hook_lines": [
-        "No sun. No moonrise. Just a planet drifting alone between galaxies.",
-        "Even without a star, a rogue world's ocean can stay liquid for billions of years."
-      ],
-      "beats": [
-        "Proof <=8s: Starless horizon + geothermal ice fissure.",
-        "Device: Geothermal Heat vs Surface Ice Cap HUD.",
-        "Consequence: Dense hydrogen atmosphere traps radioactive core heat under kilometers of ice.",
-        "Payoff: Life huddles around black smokers under a pitch-black sky."
-      ],
+      "pain": "The 1990 engineering gamble that turned Voyager 1 around 6 billion km away before shutting off its cameras forever.",
+      "hook_lines": ["Six billion kilometers from home, NASA risked Voyager's cameras for one final look back."],
+      "beats": ["Feb 14 1990 640,000-pixel mosaic", "0.12-pixel Earth in a scattered sunbeam", "Cameras powered off permanently", "Now 24+ billion km in interstellar space"],
       "format": "cliffhanger_series_part",
+      "recommended_style_id": "theme:historical",
+      "cta_keyword": "PROOF",
+      "source_note": "NASA JPL Voyager 1 Family Portrait (February 14, 1990)"
+    },
+    {
+      "id": "io-400-volcanoes",
+      "rank": 20,
+      "audience": "Sci-fi & space-curious viewers",
+      "pain": "Why Jupiter's gravity kneads Io's solid rock by 100 meters every 42 hours, fueling 400+ active volcanoes.",
+      "hook_lines": ["Jupiter's gravity squeezes this moon so hard its solid rock rises 100 meters like an ocean tide."],
+      "beats": ["42-hour Laplace resonance tug-of-war", "100-meter solid rock tides", "400+ sulfur & silicate volcanoes", "Juno 2023-2024 close flyby plumes"],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "theme:horror",
+      "cta_keyword": "JUPITER",
+      "source_note": "NASA Juno Io flyby imagery (2023-2024) + Galileo volcanic plume measurements"
+    },
+    {
+      "id": "open-visor-in-space-truth",
+      "rank": 21,
+      "audience": "What-if physics explainer fans",
+      "pain": "Busting the movie myth: you don't explode or flash-freeze if your visor opens in vacuum — you pass out in 15 seconds.",
+      "hook_lines": ["Hollywood lied: if your helmet opens in space, you don't explode or freeze solid."],
+      "beats": ["1965 NASA JSC vacuum chamber accident", "Saliva boils at 0 bar (ebullism)", "15 seconds of useful consciousness", "60-90 seconds survivable if repressurized"],
+      "format": "nasa_proof_mythbust",
+      "recommended_style_id": "theme:lines-of-light",
+      "cta_keyword": "PROOF",
+      "source_note": "NASA Johnson Space Center 1965 vacuum suit depressurization incident"
+    },
+    {
+      "id": "hat-p-7b-ruby-sapphire-clouds",
+      "rank": 22,
+      "audience": "Cinematic space documentary viewers",
+      "pain": "An exoplanet where corundum clouds — the mineral in rubies and sapphires — whip across a 2,500 C nightside.",
+      "hook_lines": ["On HAT-P-7b, the clouds themselves are made of the exact mineral that forms rubies and sapphires."],
+      "beats": ["Kepler shifting bright-spot winds", "Corundum (Al2O3) mineral condensation", "2,500 C dayside blast", "Gemstone cloud storms"],
+      "format": "scale_shock_short",
+      "recommended_style_id": "theme:psychedelic",
+      "cta_keyword": "SPACE",
+      "source_note": "Armstrong et al. 2016 Nature Astronomy Kepler HAT-P-7b cloud variability"
+    },
+    {
+      "id": "saturn-rings-disappearing",
+      "rank": 23,
+      "audience": "Sci-fi & space-curious viewers",
+      "pain": "Why Saturn's iconic rings are actively raining an Olympic swimming pool of water every 30 minutes and vanishing.",
+      "hook_lines": ["Saturn's rings are disappearing — raining an Olympic swimming pool of ice into the planet every 30 minutes."],
+      "beats": ["Cassini Grand Finale ring-rain measurements", "Magnetic field pulls charged ice grains", "10,000 kg/s mass loss rate", "Rings gone in ~100-300 million years"],
+      "format": "what_if_cinematic_short",
       "recommended_style_id": "preset:eda-cosmos",
-      "cta_keyword": "NEXT",
-      "source_note": "Stevenson 1999 Nature rogue-planet ocean retention model"
+      "cta_keyword": "PROOF",
+      "source_note": "O'Donoghue et al. 2019 Icarus / NASA Cassini Ring Rain measurements"
+    },
+    {
+      "id": "psr-b1257-zombie-planets",
+      "rank": 24,
+      "audience": "Cinematic space documentary viewers",
+      "pain": "The first exoplanets ever discovered orbit a dead spinning pulsar bathed in lethal X-rays.",
+      "hook_lines": ["The very first planets ever found outside our solar system orbit a dead star spinning 161 times a second."],
+      "beats": ["1992 Wolszczan & Frail discovery", "Millisecond pulsar Lich", "Supernova debris rebirth", "Permanent radiation aurora sky"],
+      "format": "nasa_proof_mythbust",
+      "recommended_style_id": "theme:horror",
+      "cta_keyword": "SPACE",
+      "source_note": "Wolszczan & Frail 1992 Nature discovery of PSR B1257+12 planets"
+    },
+    {
+      "id": "earth-stops-spinning-one-second",
+      "rank": 25,
+      "audience": "What-if physics explainer fans",
+      "pain": "What happens in the first second if Earth's crust suddenly stops rotating while air and oceans keep moving at 1,670 km/h.",
+      "hook_lines": ["If Earth stopped spinning for just one second, the air itself would become a 1,670 km/h supersonic wall."],
+      "beats": ["1,670 km/h equatorial inertia", "Atmosphere & oceans keep moving east", "Supersonic wind shear strips crust", "Pole-bound oceans redistribute"],
+      "format": "what_if_cinematic_short",
+      "recommended_style_id": "theme:lines-of-light",
+      "cta_keyword": "SPACE",
+      "source_note": "Earth equatorial rotational velocity (~465 m/s = 1,674 km/h) inertia physics"
     }
   ]
 }
