@@ -1,0 +1,309 @@
+{
+  "schema_version": "1.0",
+  "harness_id": "real-estate-sk-ab",
+  "business_niche": "Real Estate (Saskatoon & Calgary Home Buying, Relocation & Suited Properties)",
+  "markets": ["Saskatoon, SK", "Calgary, AB"],
+  "audiences": [
+    "First-time home buyers",
+    "Relocators moving to Saskatoon or Calgary",
+    "Suited-home & mortgage-helper buyers",
+    "Move-up buyers & small investors"
+  ],
+  "voice_rules": [
+    "Plain English, calm local advisor — zero hype, zero pressure, zero cringe AI disclaimers.",
+    "Frame-0 hook text wins the view: put the sharpest tension or trade-off in the first 2 seconds.",
+    "Original voice beats background pop music; keep titles in top 15-25% and captions centered at 55-60%.",
+    "Never invent market stats, interest rates, grants, or prices — verify against CREB/SRA/City/CRA first.",
+    "For new builds, always say 'most builders', never 'all builders'. Keep Hasan Sharif, REALTOR® | eXp Realty in captions."
+  ],
+  "banned_phrases": [
+    "shared for fun",
+    "ai-written lines",
+    "claude opus 5.5",
+    "guaranteed returns",
+    "all builders"
+  ],
+  "brokerage_or_footer": "Hasan Sharif, REALTOR® | eXp Realty · hasansharif.ca",
+  "winning_formats": [
+    {
+      "id": "pain_explainer",
+      "name": "Pain Explainer",
+      "seconds_min": 30,
+      "seconds_max": 45,
+      "structure": "2s pain hook -> 1 local reality -> trade-off -> who it fits -> 1-word keyword CTA",
+      "when_to_use": "Neighbourhoods, suites, winter showings, closing costs, and buyer traps."
+    },
+    {
+      "id": "text_wall",
+      "name": "Text Wall",
+      "seconds_min": 6,
+      "seconds_max": 12,
+      "structure": "Frame-0 headline + 5-7 crisp scannable lines over 1 shot so viewers pause & rewatch",
+      "when_to_use": "Listing code words, home expiry dates, and quick buyer checklists."
+    },
+    {
+      "id": "myth_bust",
+      "name": "Myth Bust",
+      "seconds_min": 25,
+      "seconds_max": 35,
+      "structure": "Call out national headline or myth -> contrast with local street reality -> practical buyer rule -> CTA",
+      "when_to_use": "Market headlines, pre-qualification vs pre-approval, and new-build assumptions."
+    },
+    {
+      "id": "homeowner_utility",
+      "name": "Homeowner Utility",
+      "seconds_min": 20,
+      "seconds_max": 30,
+      "structure": "1 surprising post-closing habit or expiry checklist -> why it saves money -> save/comment CTA",
+      "when_to_use": "High-save utility tips like the dedicated house Gmail habit and maintenance countdowns."
+    }
+  ],
+  "hook_formulas": [
+    "The easiest way to overpay for [property] is [common mistake]...",
+    "Headlines are national. [Local city] isn't.",
+    "Buying [feature]? If [hidden trap], you inherit the problem on possession day.",
+    "First thing to do the day you get keys: [surprising 1-step habit].",
+    "Never buy [city] sight unseen before checking these 3 street traps photos hide.",
+    "What [industry code words] actually mean in plain English."
+  ],
+  "cta_keywords": [
+    { "keyword": "MOVING", "offer": "My Saskatoon & Calgary relocation buyer checklist." },
+    { "keyword": "SUITE", "offer": "My Saskatoon & Calgary legal-suite inspection checklist." },
+    { "keyword": "NEWBUILD", "offer": "My showhome & builder-contract questions checklist." },
+    { "keyword": "WINTER", "offer": "My cold-weather showing checklist." },
+    { "keyword": "MAP", "offer": "My Saskatoon neighbourhood & bridge-commute guide." },
+    { "keyword": "READY", "offer": "My step-by-step buyer roadmap from pre-approval to keys." },
+    { "keyword": "CHECKLIST", "offer": "My plain-English buyer due-diligence & closing sheet." },
+    { "keyword": "DEALS", "offer": "My weekly suited & multifamily buyer list." }
+  ],
+  "pain_points": [
+    {
+      "id": "cosmetic-staging-trap",
+      "rank": 1,
+      "audience": "First-time & move-up buyers",
+      "pain": "Overpaying for shiny staging and updated kitchens while missing expensive foundation, roof, or mechanical issues.",
+      "hook_lines": [
+        "The easiest way to overpay for a Saskatoon house is falling in love with the kitchen first.",
+        "Fresh paint and staged furniture hide the three repairs that actually cost twenty grand."
+      ],
+      "beats": [
+        "Start with the bones: check Saskatoon clay-soil foundation walls, grading slope, and sump pump history first.",
+        "Check the age of the furnace, water heater, roof shingles, and windows before you look at countertops.",
+        "Cosmetic finishes are easy to change later; structure and drainage are what protect your resale."
+      ],
+      "format": "pain_explainer",
+      "recommended_style_id": "preset:realtor-trust",
+      "cta_keyword": "CHECKLIST",
+      "source_note": "NotebookLM bf5ad4ad + Ali Nurgozhayev / Brad McCallum Rank #3 cosmetic staging trap"
+    },
+    {
+      "id": "illegal-basement-suite",
+      "rank": 2,
+      "audience": "Suited-home & mortgage-helper buyers",
+      "pain": "Assuming any house with a downstairs kitchen is a legal suite, then losing financing or inheriting city permit violations.",
+      "hook_lines": [
+        "Buying a house with a basement suite? If it's unpermitted, you inherit the problem on possession day.",
+        "A downstairs kitchen does not make a suite legal — and lenders treat them very differently."
+      ],
+      "beats": [
+        "Confirm whether the suite actually has City development and building permits, not just a seller's word.",
+        "Check bedroom egress windows, fire separation, and ceiling height before removing conditions.",
+        "Verify how heat, power, and laundry are split so your lender and insurance company approve it."
+      ],
+      "format": "pain_explainer",
+      "recommended_style_id": "preset:comic-pop",
+      "cta_keyword": "SUITE",
+      "source_note": "PAIN-POINTS.md #23 + NotebookLM bf5ad4ad Rank #1 mortgage-helper pain"
+    },
+    {
+      "id": "national-headlines-myth",
+      "rank": 3,
+      "audience": "Relocators & hesitant buyers",
+      "pain": "Panicking over national Toronto/Vancouver housing headlines and misreading local Saskatoon or Calgary inventory.",
+      "hook_lines": [
+        "Headlines are national. Saskatoon isn't Toronto.",
+        "Reading national real estate news to time Saskatoon or Calgary will cost you the wrong wait."
+      ],
+      "beats": [
+        "Detached homes, townhomes, and condos move at completely different speeds inside the same city.",
+        "Local inventory, months of supply, and school-zone demand decide whether you have negotiation room.",
+        "Compare micro-market solds from the last 30 days on your block instead of national averages."
+      ],
+      "format": "myth_bust",
+      "recommended_style_id": "theme:editorial",
+      "cta_keyword": "MOVING",
+      "source_note": "Scott Ziegler + NotebookLM bf5ad4ad Rank #4 national headline panic"
+    },
+    {
+      "id": "showhome-first-visit-trap",
+      "rank": 4,
+      "audience": "New-build buyers",
+      "pain": "Walking into a showhome alone on day one and losing buyer representation, plus missing unbudgeted extras.",
+      "hook_lines": [
+        "Walk into a showhome without your own Realtor once, and most builders won't let them represent you.",
+        "Touring new-build showhomes this weekend? Three mistakes catch buyers off guard."
+      ],
+      "beats": [
+        "Most builders require your own Realtor to accompany and register you on your very first showhome visit.",
+        "Ask what is NOT included in the base price: landscaping, deck, fence, garage, and window coverings.",
+        "Remember builder contracts are written to protect the builder — have your agent and lawyer review them."
+      ],
+      "format": "pain_explainer",
+      "recommended_style_id": "preset:autoglass-bold",
+      "cta_keyword": "NEWBUILD",
+      "source_note": "Zara Business Knowledge verified Sterling/Trico builder rules + PAIN-POINTS.md #19"
+    },
+    {
+      "id": "sight-unseen-relocation",
+      "rank": 5,
+      "audience": "Out-of-province relocators",
+      "pain": "Fear of buying blind from another province onto a noisy road, rail line, or awkward street.",
+      "hook_lines": [
+        "Moving to Saskatoon or Calgary? Never buy sight unseen before checking these 3 traps photos hide.",
+        "Listing photos never show highway noise, train tracks, or tight street parking."
+      ],
+      "beats": [
+        "Always ask for an unedited live video walk starting at the curb so you hear traffic and see neighbouring lots.",
+        "Check flight paths, rail lines, and commercial backing on satellite maps before writing an offer.",
+        "Test your actual morning commute and nearest groceries on the map, not just the house interior."
+      ],
+      "format": "pain_explainer",
+      "recommended_style_id": "preset:realtor-trust",
+      "cta_keyword": "MOVING",
+      "source_note": "PAIN-POINTS.md #1 + Angela Porrelli remote walkthrough formula"
+    },
+    {
+      "id": "east-vs-west-river-commute",
+      "rank": 6,
+      "audience": "Saskatoon buyers & relocators",
+      "pain": "Picking a neighbourhood purely from listing photos without realizing how river bridges and winter commutes add up.",
+      "hook_lines": [
+        "East Side vs West Side Saskatoon: test the bridge at 8 AM in January before you pick a house.",
+        "Picking the wrong side of the river in Saskatoon can add hours to your commute every week."
+      ],
+      "beats": [
+        "Drive your exact route to work or school at 8 AM and 5 PM, especially during winter snow.",
+        "Compare what your budget buys on each side: mature tree-lined streets versus newer suburban layouts.",
+        "Check nearby schools, transit, and how fast comparable homes resell on that block."
+      ],
+      "format": "pain_explainer",
+      "recommended_style_id": "preset:comic-pop",
+      "cta_keyword": "MAP",
+      "source_note": "Scott Ziegler 13k West vs East Saskatoon formula"
+    },
+    {
+      "id": "winter-showing-hidden-traps",
+      "rank": 7,
+      "audience": "Winter buyers in SK & AB",
+      "pain": "Snow hiding exterior defects while buyers overlook how winter makes furnace and window testing easier.",
+      "hook_lines": [
+        "Snow hides grading, shingles, and cracked concrete — but -25°C is the best time to test the furnace.",
+        "Buying a Saskatoon home in winter? Check these 4 things snow covers before removing conditions."
+      ],
+      "beats": [
+        "Ask for summer photos of the roof, yard grading, and driveway so snow isn't hiding pooling or cracks.",
+        "Use the cold to your advantage: check frost around window seals, attic insulation, and furnace output.",
+        "Ask for 12 months of power and gas bills and verify exterior taps were shut off for winter."
+      ],
+      "format": "pain_explainer",
+      "recommended_style_id": "preset:realtor-trust",
+      "cta_keyword": "WINTER",
+      "source_note": "Saskatoon & Calgary winter buyer diligence"
+    },
+    {
+      "id": "prequal-vs-preapproval",
+      "rank": 8,
+      "audience": "First-time buyers",
+      "pain": "Confusing a 2-minute online pre-qualification with a verified mortgage pre-approval and losing condition windows.",
+      "hook_lines": [
+        "An online mortgage calculator is a guess, not a pre-approval — here is how buyers lose the house.",
+        "Before you book a single showing, know the difference between pre-qualification and pre-approval."
+      ],
+      "beats": [
+        "An online pre-qualification does not verify your income, credit history, down payment, or debts.",
+        "A real pre-approval reviews your documents up front and can often lock a rate hold while you shop.",
+        "Never finance a new vehicle or change jobs before possession day, because lenders re-check before funding."
+      ],
+      "format": "myth_bust",
+      "recommended_style_id": "theme:modern",
+      "cta_keyword": "READY",
+      "source_note": "PAIN-POINTS.md #11 buyer financing & stress-test anxiety"
+    },
+    {
+      "id": "hidden-closing-costs",
+      "rank": 9,
+      "audience": "First-time buyers",
+      "pain": "Saving only the down payment and getting blindsided by legal fees, title registration, and tax adjustments.",
+      "hook_lines": [
+        "Most first-time buyers save the down payment and get blindsided by closing week.",
+        "Three closing costs Saskatoon and Calgary buyers forget to budget before possession day."
+      ],
+      "beats": [
+        "Budget real estate lawyer fees and provincial title transfer registration up front.",
+        "Plan for property tax adjustments and utility hookup deposits on possession week.",
+        "Keep cash aside for your home inspection and any condition-period specialist checks."
+      ],
+      "format": "pain_explainer",
+      "recommended_style_id": "theme:editorial",
+      "cta_keyword": "CHECKLIST",
+      "source_note": "PAIN-POINTS.md #10 & #18 closing cost shock"
+    },
+    {
+      "id": "house-gmail-habit",
+      "rank": 10,
+      "audience": "First-time buyers & homeowners",
+      "pain": "Losing warranties, inspection reports, paint codes, and utility records after taking possession.",
+      "hook_lines": [
+        "First thing to do the day you get keys to your house: make a Gmail account just for that house.",
+        "One 60-second habit on possession day saves hours of headaches when you sell later."
+      ],
+      "beats": [
+        "Create an email like 123MainStreet@gmail and store your inspection report, permits, and appliance manuals there.",
+        "Email yourself furnace service receipts, roof dates, and exact interior paint codes as you go.",
+        "When you resell years later, you can hand the buyer a clean, organized maintenance history."
+      ],
+      "format": "homeowner_utility",
+      "recommended_style_id": "theme:minimal",
+      "cta_keyword": "CHECKLIST",
+      "source_note": "NotebookLM bf5ad4ad + Ali Nurgozhayev Rank #6 post-purchase disorganization"
+    },
+    {
+      "id": "home-expiry-dates",
+      "rank": 11,
+      "audience": "Buyers & homeowners",
+      "pain": "Underestimating upcoming big-ticket replacement timelines on mechanicals and exterior components.",
+      "hook_lines": [
+        "Your house has expiry dates — check these 5 before you remove conditions.",
+        "Five home components with silent countdowns that surprise new buyers."
+      ],
+      "beats": [
+        "Asphalt shingles, hot water tanks, furnaces, sump pumps, and window seals all have typical lifespans.",
+        "Ask for install dates on the mechanical sticker and seller disclosure, not just 'looks clean'.",
+        "Factor near-end-of-life replacements into your offer price instead of paying full retail later."
+      ],
+      "format": "text_wall",
+      "recommended_style_id": "theme:modern",
+      "cta_keyword": "CHECKLIST",
+      "source_note": "NotebookLM bf5ad4ad + Ali Nurgozhayev 'Your home has expiry dates'"
+    },
+    {
+      "id": "listing-code-words",
+      "rank": 12,
+      "audience": "First-time & relocation buyers",
+      "pain": "Misreading realtor listing euphemisms and wasting weekends touring mismatched homes.",
+      "hook_lines": [
+        "Real estate code words translated into plain English.",
+        "Five listing phrases that mean something totally different in person."
+      ],
+      "beats": [
+        "Cozy usually means compact rooms; bring a tape measure before falling for wide-angle photos.",
+        "Handyman special or as-is means budget for repairs and check financing/insurance rules early.",
+        "In-law suite does not automatically mean legal city-permitted suite — always verify permits."
+      ],
+      "format": "text_wall",
+      "recommended_style_id": "preset:comic-pop",
+      "cta_keyword": "MOVING",
+      "source_note": "EDIT-TEARDOWN.md Ali 7.4k top-performing text-wall formula"
+    }
+  ]
+}

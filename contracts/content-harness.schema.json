@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zara.hasansharif.ca/contracts/content-harness.schema.json",
+  "title": "Zara Video Engine Reusable Business Content Harness",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "harness_id",
+    "business_niche",
+    "markets",
+    "audiences",
+    "voice_rules",
+    "banned_phrases",
+    "brokerage_or_footer",
+    "winning_formats",
+    "hook_formulas",
+    "cta_keywords",
+    "pain_points"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "harness_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$" },
+    "business_niche": { "type": "string", "minLength": 2, "maxLength": 200 },
+    "markets": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "audiences": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "voice_rules": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "banned_phrases": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "brokerage_or_footer": { "type": "string", "minLength": 1, "maxLength": 240 },
+    "winning_formats": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "seconds_min", "seconds_max", "structure", "when_to_use"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "seconds_min": { "type": "integer", "minimum": 3 },
+          "seconds_max": { "type": "integer", "minimum": 5 },
+          "structure": { "type": "string", "minLength": 1 },
+          "when_to_use": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "hook_formulas": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "cta_keywords": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["keyword", "offer"],
+        "properties": {
+          "keyword": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "offer": { "type": "string", "minLength": 1, "maxLength": 240 }
+        }
+      }
+    },
+    "pain_points": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "rank",
+          "audience",
+          "pain",
+          "hook_lines",
+          "beats",
+          "format",
+          "recommended_style_id",
+          "cta_keyword",
+          "source_note"
+        ],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$" },
+          "rank": { "type": "integer", "minimum": 1 },
+          "audience": { "type": "string", "minLength": 1 },
+          "pain": { "type": "string", "minLength": 1 },
+          "hook_lines": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+          "beats": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+          "format": { "type": "string", "minLength": 1 },
+          "recommended_style_id": { "type": "string", "minLength": 1 },
+          "cta_keyword": { "type": "string", "minLength": 1 },
+          "source_note": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

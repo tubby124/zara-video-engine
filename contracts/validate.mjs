@@ -153,6 +153,42 @@ function validateRunnerComplete(rc) {
   return errors;
 }
 
+function validateContentHarness(ch) {
+  const errors = [];
+  const required = [
+    "schema_version",
+    "harness_id",
+    "business_niche",
+    "markets",
+    "audiences",
+    "voice_rules",
+    "banned_phrases",
+    "brokerage_or_footer",
+    "winning_formats",
+    "hook_formulas",
+    "cta_keywords",
+    "pain_points",
+  ];
+  for (const k of required) {
+    if (ch[k] === undefined || ch[k] === null) errors.push(`Missing harness field '${k}'`);
+  }
+  if (ch.schema_version !== "1.0") errors.push("schema_version must be '1.0'");
+  if (!Array.isArray(ch.pain_points) || ch.pain_points.length === 0) {
+    errors.push("pain_points must be non-empty array");
+  } else {
+    for (const pp of ch.pain_points) {
+      if (!pp.id || !pp.pain) errors.push("pain_point missing id or pain");
+      if (!Array.isArray(pp.hook_lines) || pp.hook_lines.length === 0) errors.push(`pain_point ${pp.id} missing hook_lines`);
+      if (!Array.isArray(pp.beats) || pp.beats.length === 0) errors.push(`pain_point ${pp.id} missing beats`);
+      const text = `${pp.pain} ${(pp.hook_lines || []).join(" ")} ${(pp.beats || []).join(" ")}`.toLowerCase();
+      for (const phrase of DEFAULT_BANNED_PHRASES) {
+        if (text.includes(phrase)) errors.push(`pain_point ${pp.id} contains banned phrase '${phrase}'`);
+      }
+    }
+  }
+  return errors;
+}
+
 let failures = 0;
 
 function check(label, errs, expectValid) {
@@ -170,6 +206,11 @@ check("storyboard-saskatoon-faceless.json", validateStoryboard(loadJson("example
 check("storyboard-aisa-footage.json", validateStoryboard(loadJson("examples/storyboard-aisa-footage.json")), true);
 check("style-autoglass-bold.json", validateStyleProfile(loadJson("examples/style-autoglass-bold.json")), true);
 check("runner-complete.json", validateRunnerComplete(loadJson("examples/runner-complete.json")), true);
+check(
+  "director/harnesses/real-estate-sk-ab.json",
+  validateContentHarness(loadJson("../director/harnesses/real-estate-sk-ab.json")),
+  true,
+);
 
 check("invalid-missing-cover.json", validateStoryboard(loadJson("examples/invalid-missing-cover.json")), false);
 check("invalid-banned-caption.json", validateStoryboard(loadJson("examples/invalid-banned-caption.json")), false);
