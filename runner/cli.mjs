@@ -23,14 +23,18 @@ async function postJson(url, token, body) {
   return res;
 }
 
-async function putFile(url, filePath, contentType) {
+async function putFile(url, filePath, contentType, token = null) {
   const data = readFileSync(filePath);
+  const headers = {
+    'content-type': contentType,
+    'content-length': String(data.byteLength),
+  };
+  if (token && /\/runner\/jobs\//.test(url)) {
+    headers.authorization = `Bearer ${token}`;
+  }
   const res = await fetch(url, {
     method: 'PUT',
-    headers: {
-      'content-type': contentType,
-      'content-length': String(data.byteLength),
-    },
+    headers,
     body: data,
   });
   if (!res.ok) {
@@ -129,9 +133,9 @@ export async function runOnce({
     const manifest = await renderFn({ storyboard: effectiveStoryboard, styleProfile: style_profile, outDir: jobDir });
 
     await sendHeartbeat('uploading', 80);
-    const asset_upload_id = await putFile(video_upload_url, manifest.video_path, 'video/mp4');
-    const cover_upload_id = await putFile(cover_upload_url, manifest.cover_path, 'image/jpeg');
-    const contact_sheet_upload_id = await putFile(contact_sheet_upload_url, manifest.contact_sheet_path, 'image/jpeg');
+    const asset_upload_id = await putFile(video_upload_url, manifest.video_path, 'video/mp4', token);
+    const cover_upload_id = await putFile(cover_upload_url, manifest.cover_path, 'image/jpeg', token);
+    const contact_sheet_upload_id = await putFile(contact_sheet_upload_url, manifest.contact_sheet_path, 'image/jpeg', token);
 
     const completeBody = {
       asset_upload_id,

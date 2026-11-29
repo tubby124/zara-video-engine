@@ -247,3 +247,32 @@ test('renderStoryboard renders real video_clip + ducked music_path with animated
     rmSync(outDir, { recursive: true, force: true });
   }
 });
+
+test('renderStoryboard renders circular pip_video bubble over background_image', async () => {
+  const outDir = join(tmpdir(), `pip-test-${Date.now()}`);
+  const bgJpg = join(outDir, 'bg.jpg');
+  const pipClip = join(outDir, 'pip.mp4');
+  mkdirSync(outDir, { recursive: true });
+  const genImg = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=navy:s=540x960', '-frames:v', '1', bgJpg], { encoding: 'utf8' });
+  assert.equal(genImg.status, 0);
+  const genPip = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=orange:s=320x320:r=30', '-t', '1.5', '-pix_fmt', 'yuv420p', pipClip], { encoding: 'utf8' });
+  assert.equal(genPip.status, 0);
+
+  try {
+    const baseSb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...baseSb,
+      scenes: [{ ...baseSb.scenes[0], script: 'Me in a bubble', background_image: bgJpg, pip_video: pipClip, seconds: 2 }],
+      target_seconds: 2,
+      voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+    };
+    const styleProfile = resolveStyleProfile('preset:comic-pop');
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile, outDir: join(outDir, 'render') });
+
+    assert.equal(manifest.frame0_clean, true);
+    assert.equal(existsSync(manifest.video_path), true);
+    assert.ok(manifest.bytes > 10_000);
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});

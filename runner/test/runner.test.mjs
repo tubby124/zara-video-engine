@@ -284,3 +284,52 @@ test('runner overrides kokoro storyboard to elevenlabs when voiceId is provided 
     mock.server.close();
   }
 });
+
+test('runner sends Authorization Bearer header when upload URL is a /runner/jobs/... endpoint', async () => {
+  const sb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const sp = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/clean-modern.json'), 'utf8'));
+  const uploadAuthHeaders = [];
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    for await (const _ of req) {}
+    const base = `http://127.0.0.1:${server.address().port}`;
+    if (req.method === 'POST' && url.pathname === '/runner/claim') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        job_id: 'vjob_auth_001',
+        storyboard: sb,
+        style_profile: sp,
+        video_upload_url: `${base}/runner/jobs/vjob_auth_001/upload/video`,
+        cover_upload_url: `${base}/runner/jobs/vjob_auth_001/upload/cover`,
+        contact_sheet_upload_url: `${base}/runner/jobs/vjob_auth_001/upload/contact_sheet`,
+      }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname.startsWith('/runner/jobs/vjob_auth_001/upload/')) {
+      uploadAuthHeaders.push(req.headers.authorization || '');
+      res.writeHead(200, { 'content-type': 'application/json', 'x-upload-id': 'asset_ok' });
+      res.end(JSON.stringify({ upload_id: 'asset_ok' }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const res = await runOnce({
+      serverUrl: `http://127.0.0.1:${server.address().port}`,
+      token: 'tok_runner_secret_bearer',
+      heartbeatIntervalMs: 5000,
+      renderFn: stubRender,
+      logFn: () => {},
+    });
+    assert.equal(res.status, 'completed');
+    assert.deepEqual(uploadAuthHeaders, [
+      'Bearer tok_runner_secret_bearer',
+      'Bearer tok_runner_secret_bearer',
+      'Bearer tok_runner_secret_bearer',
+    ]);
+  } finally {
+    server.close();
+  }
+});

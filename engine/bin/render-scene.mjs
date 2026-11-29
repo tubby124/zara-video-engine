@@ -512,7 +512,7 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
 </html>`;
 }
 
-export function buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords = [], activeWordIndex = -1 }) {
+export function buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords = [], activeWordIndex = -1, hasPip = false }) {
   const c = styleProfile.colors;
   const f = styleProfile.fonts;
   const cap = styleProfile.captions;
@@ -660,11 +660,23 @@ export function buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chun
     transform: scale(1.1);
     box-shadow: 0 10px 28px ${hexToRgba(outlineColor, 0.7)};
   }
+  .pip-ring {
+    position: absolute;
+    right: 44px;
+    top: 430px;
+    width: 320px;
+    height: 320px;
+    border-radius: 50%;
+    border: 8px solid ${c.accent};
+    box-shadow: 0 12px 32px ${hexToRgba(outlineColor, 0.75)};
+    pointer-events: none;
+  }
 </style>
 </head>
 <body>
   <div class="top-scrim"></div>
   <div class="bottom-scrim"></div>
+  ${hasPip ? '<div class="pip-ring"></div>' : ''}
   <div class="top-hud">
     <div class="top-bar">
       <span class="pill">SCENE ${scene.n} / ${totalScenes}</span>
@@ -892,7 +904,7 @@ async function synthesizeSceneAudio({ scene, storyboard, outWav, workDir, ffmpeg
   return { backend: 'ffmpeg_silence_fallback', duration: scene.seconds, words: distributeWordTimings(scene.script, scene.seconds) };
 }
 
-function buildSceneOverlayTimeline({ scene, totalScenes, styleProfile, words, totalDur, workDir }) {
+function buildSceneOverlayTimeline({ scene, totalScenes, styleProfile, words, totalDur, workDir, hasPip = false }) {
   const chunks = groupWordsIntoChunks(words);
   const events = [];
   const tasks = [];
@@ -900,7 +912,7 @@ function buildSceneOverlayTimeline({ scene, totalScenes, styleProfile, words, to
   const basePng = join(workDir, `scene-${scene.n}-ov-base.png`);
   tasks.push({
     pngPath: basePng,
-    html: buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords: [], activeWordIndex: -1 }),
+    html: buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords: [], activeWordIndex: -1, hasPip }),
   });
 
   let cursor = 0;
@@ -921,7 +933,7 @@ function buildSceneOverlayTimeline({ scene, totalScenes, styleProfile, words, to
       const pngPath = join(workDir, `scene-${scene.n}-ov-${frameIdx++}.png`);
       tasks.push({
         pngPath,
-        html: buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords: chunk, activeWordIndex: wi }),
+        html: buildCaptionOverlayHtml({ scene, totalScenes, styleProfile, chunkWords: chunk, activeWordIndex: wi, hasPip }),
       });
       events.push({ pngPath, duration: Number(dur.toFixed(3)) });
       cursor += dur;
@@ -1012,6 +1024,7 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     const dur = audioInfo.duration;
     const hasVideoClip = Boolean(scene.video_clip && existsSync(scene.video_clip));
     const hasBgImage = !hasVideoClip && Boolean(scene.background_image && existsSync(scene.background_image));
+    const hasPip = (hasVideoClip || hasBgImage) && Boolean(scene.pip_video && existsSync(scene.pip_video));
     let overlayConcatPath = null;
 
     if (hasVideoClip || hasBgImage) {
@@ -1022,12 +1035,13 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
         words: audioInfo.words || [],
         totalDur: dur,
         workDir,
+        hasPip,
       });
       overlayConcatPath = timeline.concatPath;
       allOverlayTasks.push(...timeline.tasks);
     }
 
-    preparedScenes.push({ scene, wavPath, dur, hasVideoClip, hasBgImage, overlayConcatPath });
+    preparedScenes.push({ scene, wavPath, dur, hasVideoClip, hasBgImage, hasPip, overlayConcatPath });
   }
 
   // 3. Batch-render all transparent animated-caption PNGs via a single Chrome CDP session
@@ -1035,23 +1049,39 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     await renderOverlayPngsWithCdp(chromeBin, allOverlayTasks);
   }
 
+  const anyPip = preparedScenes.some((item) => item.hasPip);
+  const pipMaskPath = join(workDir, 'pip-mask.png');
+  if (anyPip) {
+    runOrThrow(ffmpegBin, [
+      '-y', '-f', 'lavfi', '-i', 'color=c=black:s=320x320:d=1',
+      '-vf', "format=gray,geq=lum='if(lte(pow(X-160,2)+pow(Y-160,2),156*156),255,0)'",
+      '-frames:v', '1', pipMaskPath,
+    ], 'Generate circular PiP mask');
+  }
+
   // 4. Encode each scene MP4 segment (real video_clip, Ken Burns B-roll, or styled card fallback)
   const segmentPaths = [];
   const eqFilter = `eq=contrast=${styleProfile.grade.contrast}:saturation=${styleProfile.grade.saturation}`;
 
   for (const item of preparedScenes) {
-    const { scene, wavPath, dur, hasVideoClip, hasBgImage, overlayConcatPath } = item;
+    const { scene, wavPath, dur, hasVideoClip, hasBgImage, hasPip, overlayConcatPath } = item;
     const segPath = join(workDir, `scene-${scene.n}.mp4`);
     const fadeIn = scene.n > 1 ? ',fade=t=in:st=0:d=0.14' : '';
+    const pipStartArgs = Number(scene.pip_start_s) > 0 ? ['-ss', String(scene.pip_start_s)] : [];
+    const pipInputs = hasPip ? ['-stream_loop', '-1', ...pipStartArgs, '-i', scene.pip_video, '-loop', '1', '-i', pipMaskPath] : [];
+    const compositeTail = hasPip
+      ? `[3:v]scale=320:320:force_original_aspect_ratio=increase,crop=320:320,setsar=1,format=rgba[piprgb];[4:v]format=gray[pipm];[piprgb][pipm]alphamerge[bubble];[bg][bubble]overlay=W-w-44:430:shortest=1[bgpip];[bgpip][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`
+      : `[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
 
     if (hasVideoClip) {
       const startArgs = Number(scene.video_start_s) > 0 ? ['-ss', String(scene.video_start_s)] : [];
-      const filterComplex = `[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,${eqFilter}${fadeIn}[bg];[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
+      const filterComplex = `[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,${eqFilter}${fadeIn}[bg];${compositeTail}`;
       runOrThrow(ffmpegBin, [
         '-y',
         '-stream_loop', '-1', ...startArgs, '-i', scene.video_clip,
         '-f', 'concat', '-safe', '0', '-i', overlayConcatPath,
         '-i', wavPath,
+        ...pipInputs,
         '-filter_complex', filterComplex,
         '-map', '[v]',
         '-map', '2:a',
@@ -1065,12 +1095,13 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     } else if (hasBgImage) {
       const frames = Math.max(2, Math.ceil(dur * 30));
       const kb = kenBurnsExpr(scene.n, frames);
-      const filterComplex = `[0:v]scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,${kb},${eqFilter}${fadeIn}[bg];[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
+      const filterComplex = `[0:v]scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,${kb},${eqFilter}${fadeIn}[bg];${compositeTail}`;
       runOrThrow(ffmpegBin, [
         '-y',
         '-i', scene.background_image,
         '-f', 'concat', '-safe', '0', '-i', overlayConcatPath,
         '-i', wavPath,
+        ...pipInputs,
         '-filter_complex', filterComplex,
         '-map', '[v]',
         '-map', '2:a',
