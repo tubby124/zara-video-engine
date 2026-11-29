@@ -2,25 +2,24 @@
 
 Green Bean (`ssh greenbean`) is the always-online Apple Silicon render node for Zara Studio (`zara-video-engine`). It pulls approved storyboard jobs from Zara Studio, runs ElevenLabs/Kokoro + Chrome CDP + FFmpeg locally, and uploads finished MP4s, covers, and contact sheets back to Zara Drafts.
 
-## 1. Clone & Verify Toolchain on Green Bean
+## 1. Sync & Verify Toolchain on Green Bean
 ```sh
-mkdir -p ~/projects ~/Library/Logs/zara-video-runner
-git clone git@github.com:tubby124/zara-video-engine.git ~/projects/zara-video-engine
+mkdir -p ~/projects ~/Library/Logs/zara-video-runner ~/.config/zara
 cd ~/projects/zara-video-engine
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 npm run doctor
 npm test
 ```
 
-## 2. Store Secrets in macOS Keychain (Never in `.env` or Plist)
-Run these interactively on Green Bean (never paste keys in chat):
+## 2. Store Secrets in `chmod 600 ~/.config/zara/runner.env` (Headless-Safe)
+Headless LaunchAgents cannot prompt for a locked macOS Keychain, so store both keys in `~/.config/zara/runner.env` (`chmod 600`, never committed or printed):
 ```sh
-security add-generic-password -U -a hasan -s elevenlabs-api -w
-security add-generic-password -U -a hasan -s zara-runner-token -w
-```
-Verify presence without printing values:
-```sh
-security find-generic-password -s elevenlabs-api >/dev/null && echo "elevenlabs OK"
-security find-generic-password -s zara-runner-token >/dev/null && echo "runner token OK"
+mkdir -p ~/.config/zara
+cat > ~/.config/zara/runner.env <<'EOF'
+ELEVENLABS_API_KEY=<paste-your-elevenlabs-key>
+ZARA_RUNNER_TOKEN=<paste-your-zara-workspace-api-key>
+EOF
+chmod 600 ~/.config/zara/runner.env
 ```
 
 ## 3. Install & Start the 24/7 LaunchAgent

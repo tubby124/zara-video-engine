@@ -6,12 +6,8 @@
   <string>ca.hasansharif.zara-video-runner</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/opt/homebrew/bin/node</string>
-    <string>/Users/macbook/projects/zara-video-engine/runner/daemon.mjs</string>
-    <string>--server</string>
-    <string>https://zarastudio.hasansharif.ca</string>
-    <string>--interval-ms</string>
-    <string>15000</string>
+    <string>/bin/sh</string>
+    <string>/Users/macbook/projects/zara-video-engine/runner/launchd/run-daemon.sh</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
