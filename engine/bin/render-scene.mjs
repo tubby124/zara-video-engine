@@ -496,7 +496,7 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     margin-top: 24px;
     padding: 22px 26px;
     border-radius: 18px;
-    background: ${hexToRgba(c.ink, 0.85)};
+    background: ${hexToRgba(c.paper, 0.92)};
     border: 2px solid ${c.accent2};
     display: flex;
     flex-direction: column;
