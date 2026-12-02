@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runOnce } from '../cli.mjs';
-import { runDaemonLoop } from '../daemon.mjs';
+import { parseBusinessIds, runDaemonLoop } from '../daemon.mjs';
 import { readKeychainSecret, scrubSecrets } from '../scrub.mjs';
 import { convertShotpackToStoryboard } from '../../director/shotpack-to-storyboard.mjs';
 import { validateStoryboardContract } from '../../engine/bin/contract-check.mjs';
@@ -448,4 +449,192 @@ test('runDaemonLoop drains completed jobs immediately, sleeps on idle, and backs
   assert.deepEqual(sleeps, [1000, 1000]);
   assert.ok(logs.some((l) => l.includes('[REDACTED]')));
   assert.equal(logs.some((l) => l.includes('secret_tok_999')), false);
+});
+
+const FOUR_BUSINESS_IDS = [
+  'a9f33c31-19e9-49f2-8481-8f78509f0a06', // Earth Doesn't Apply
+  '3a08be3b-9e34-4c10-ab4b-a79ddbc2b544', // Hasan Sharif Real Estate
+  'e243557e-04e2-4628-b1f2-d17c82224804', // AI Survival Academy
+  '0632851b-82ab-458c-9f71-d1d0b41d78f1', // True Color Printing
+];
+
+test('parseBusinessIds splits, trims, deduplicates, and prefers businessIds over businessId', () => {
+  assert.deepEqual(
+    parseBusinessIds({
+      businessIds: ` ${FOUR_BUSINESS_IDS[0]} , ${FOUR_BUSINESS_IDS[1]}, ,${FOUR_BUSINESS_IDS[0]}, ${FOUR_BUSINESS_IDS[2]} , `,
+      businessId: FOUR_BUSINESS_IDS[3],
+    }),
+    [FOUR_BUSINESS_IDS[0], FOUR_BUSINESS_IDS[1], FOUR_BUSINESS_IDS[2]],
+  );
+  assert.deepEqual(parseBusinessIds({ businessIds: FOUR_BUSINESS_IDS }), FOUR_BUSINESS_IDS);
+  assert.deepEqual(
+    parseBusinessIds({ businessIds: '  ,  ', businessId: ` ${FOUR_BUSINESS_IDS[3]} ` }),
+    [FOUR_BUSINESS_IDS[3]],
+  );
+  assert.deepEqual(parseBusinessIds({}), []);
+});
+
+test('runDaemonLoop polls multiple businesses round-robin, drains queued jobs without starving, and advances past errors', async () => {
+  // 1) Full idle sweep polls all 4 in order before sleeping once for intervalMs, then wraps to #1
+  const idlePolled = [];
+  const idleSleeps = [];
+  const idleRes = await runDaemonLoop({
+    serverUrl: 'https://zarastudio.hasansharif.ca',
+    token: 'tok_multi_idle',
+    businessIds: FOUR_BUSINESS_IDS,
+    intervalMs: 1000,
+    maxIterations: 5,
+    logFn: () => {},
+    sleepFn: async (ms) => idleSleeps.push(ms),
+    runOnceFn: async ({ businessId }) => {
+      idlePolled.push(businessId);
+      return { status: 'idle' };
+    },
+  });
+  assert.equal(idleRes.iterations, 5);
+  assert.deepEqual(idlePolled, [...FOUR_BUSINESS_IDS, FOUR_BUSINESS_IDS[0]]);
+  assert.deepEqual(idleSleeps, [1000]);
+
+  // 2) Multi-business queued jobs drain immediately with 0 sleeps and interleave fairly
+  const queues = new Map([
+    [FOUR_BUSINESS_IDS[0], 2],
+    [FOUR_BUSINESS_IDS[1], 0],
+    [FOUR_BUSINESS_IDS[2], 0],
+    [FOUR_BUSINESS_IDS[3], 2],
+  ]);
+  const drainOrder = [];
+  const drainSleeps = [];
+  await runDaemonLoop({
+    serverUrl: 'https://zarastudio.hasansharif.ca',
+    token: 'tok_multi_drain',
+    businessIds: FOUR_BUSINESS_IDS,
+    intervalMs: 1000,
+    maxIterations: 9,
+    logFn: () => {},
+    sleepFn: async (ms) => drainSleeps.push(ms),
+    runOnceFn: async ({ businessId }) => {
+      drainOrder.push(businessId);
+      const left = queues.get(businessId) || 0;
+      if (left > 0) {
+        queues.set(businessId, left - 1);
+        return { status: 'completed' };
+      }
+      return { status: 'idle' };
+    },
+  });
+  assert.deepEqual(drainOrder, [
+    FOUR_BUSINESS_IDS[0],
+    FOUR_BUSINESS_IDS[1],
+    FOUR_BUSINESS_IDS[2],
+    FOUR_BUSINESS_IDS[3],
+    FOUR_BUSINESS_IDS[0],
+    FOUR_BUSINESS_IDS[1],
+    FOUR_BUSINESS_IDS[2],
+    FOUR_BUSINESS_IDS[3],
+    FOUR_BUSINESS_IDS[0],
+  ]);
+  assert.deepEqual(drainSleeps, []);
+
+  // 3) Error on one business logs scrubbed error + businessId, backs off, and advances to next business
+  const errPolled = [];
+  const errSleeps = [];
+  const errLogs = [];
+  await runDaemonLoop({
+    serverUrl: 'https://zarastudio.hasansharif.ca',
+    token: 'tok_secret_err_123',
+    businessIds: FOUR_BUSINESS_IDS,
+    intervalMs: 500,
+    maxBackoffMs: 2000,
+    maxIterations: 3,
+    logFn: (m) => errLogs.push(m),
+    sleepFn: async (ms) => errSleeps.push(ms),
+    runOnceFn: async ({ businessId }) => {
+      errPolled.push(businessId);
+      if (businessId === FOUR_BUSINESS_IDS[1]) {
+        throw new Error('claim failed with tok_secret_err_123');
+      }
+      return { status: 'idle' };
+    },
+  });
+  assert.deepEqual(errPolled, [FOUR_BUSINESS_IDS[0], FOUR_BUSINESS_IDS[1], FOUR_BUSINESS_IDS[2]]);
+  assert.deepEqual(errSleeps, [500]);
+  assert.ok(errLogs.some((l) => l.includes(`business ${FOUR_BUSINESS_IDS[1]}`) && l.includes('[REDACTED]')));
+  assert.equal(errLogs.some((l) => l.includes('tok_secret_err_123')), false);
+});
+
+test('daemon CLI polls ZARA_RUNNER_BUSINESS_IDS round-robin against local /runner/claim server', async () => {
+  const claimedBusinessIds = [];
+  let resolveEnoughClaims;
+  const enoughClaims = new Promise((resolve) => {
+    resolveEnoughClaims = resolve;
+  });
+
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const bodyText = Buffer.concat(chunks).toString('utf8');
+    if (req.method === 'POST' && req.url === '/runner/claim') {
+      const parsed = bodyText ? JSON.parse(bodyText) : {};
+      claimedBusinessIds.push(parsed.businessId);
+      if (claimedBusinessIds.length >= 5) {
+        resolveEnoughClaims();
+      }
+      res.writeHead(204).end();
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const serverUrl = `http://127.0.0.1:${server.address().port}`;
+  const secretToken = 'tok_local_e2e_test';
+
+  let child;
+  try {
+    child = spawn(
+      process.execPath,
+      [join(REPO_ROOT, 'runner/daemon.mjs'), '--server', serverUrl, '--interval-ms', '50'],
+      {
+        env: {
+          ...process.env,
+          ZARA_RUNNER_TOKEN: secretToken,
+          ZARA_RUNNER_BUSINESS_IDS: FOUR_BUSINESS_IDS.join(','),
+          ZARA_RUNNER_BUSINESS_ID: 'legacy-single-id-should-be-ignored',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => {
+      stdout += d.toString('utf8');
+    });
+    child.stderr.on('data', (d) => {
+      stderr += d.toString('utf8');
+    });
+
+    await Promise.race([
+      enoughClaims,
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`Timed out waiting for 5 claims. stderr=${stderr}`)), 5000)),
+    ]);
+
+    child.kill('SIGTERM');
+    const exitCode = await Promise.race([
+      new Promise((resolve) => child.once('exit', (code) => resolve(code))),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out waiting for daemon exit')), 3000)),
+    ]);
+
+    assert.equal(exitCode, 0);
+    assert.deepEqual(claimedBusinessIds.slice(0, 5), [...FOUR_BUSINESS_IDS, FOUR_BUSINESS_IDS[0]]);
+    assert.ok(stdout.includes('round-robin 4 businesses:'));
+    assert.ok(stdout.includes('[zara-daemon] Stopped cleanly.'));
+    assert.equal(stdout.includes(secretToken), false);
+    assert.equal(stderr.includes(secretToken), false);
+  } finally {
+    if (child && child.exitCode === null) {
+      child.kill('SIGKILL');
+    }
+    server.close();
+  }
 });

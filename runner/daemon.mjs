@@ -22,10 +22,34 @@ function defaultSleep(ms, signal) {
   });
 }
 
+function splitIds(raw) {
+  if (!raw) return [];
+  const items = Array.isArray(raw) ? raw : [raw];
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    if (typeof item !== 'string') continue;
+    for (const part of item.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+export function parseBusinessIds({ businessIds, businessId } = {}) {
+  const primary = splitIds(businessIds);
+  if (primary.length > 0) return primary;
+  return splitIds(businessId);
+}
+
 export async function runDaemonLoop({
   serverUrl,
   token,
   businessId,
+  businessIds,
   voiceProvider,
   voiceId,
   intervalMs = 15_000,
@@ -36,18 +60,24 @@ export async function runDaemonLoop({
   logFn = console.log,
   signal,
 }) {
+  const resolvedIds = parseBusinessIds({ businessIds, businessId });
+  const targets = resolvedIds.length > 0 ? resolvedIds : [undefined];
+  let cursor = 0;
+  let idleStreak = 0;
   let iterations = 0;
   let errorStreak = 0;
   const secrets = [token];
 
   while (iterations < maxIterations && !signal?.aborted) {
     iterations++;
+    const currentBusinessId = targets[cursor];
+    cursor = (cursor + 1) % targets.length;
     let result;
     try {
       result = await runOnceFn({
         serverUrl,
         token,
-        businessId,
+        businessId: currentBusinessId,
         voiceProvider,
         voiceId,
         logFn,
@@ -55,8 +85,9 @@ export async function runDaemonLoop({
       errorStreak = 0;
     } catch (err) {
       errorStreak++;
+      idleStreak = 0;
       const safe = scrubSecrets(err?.message || String(err), secrets);
-      logFn(`[zara-daemon] Error (#${errorStreak}): ${safe}`);
+      logFn(`[zara-daemon] Error (#${errorStreak}${currentBusinessId ? `, business ${currentBusinessId}` : ''}): ${safe}`);
       const backoff = Math.min(maxBackoffMs, intervalMs * Math.pow(2, errorStreak - 1));
       if (iterations < maxIterations && !signal?.aborted) {
         await sleepFn(backoff, signal);
@@ -66,10 +97,15 @@ export async function runDaemonLoop({
 
     if (result?.status === 'completed') {
       // Drain queued batch jobs immediately without waiting for poll interval
+      idleStreak = 0;
       continue;
     }
-    if (iterations < maxIterations && !signal?.aborted) {
-      await sleepFn(intervalMs, signal);
+    idleStreak++;
+    if (idleStreak >= targets.length) {
+      idleStreak = 0;
+      if (iterations < maxIterations && !signal?.aborted) {
+        await sleepFn(intervalMs, signal);
+      }
     }
   }
   return { iterations, stopped: Boolean(signal?.aborted) };
@@ -87,14 +123,23 @@ async function main() {
 
   const serverUrl = flags.server || process.env.ZARA_RUNNER_SERVER || 'https://zarastudio.hasansharif.ca';
   const token = flags.token || process.env.ZARA_RUNNER_TOKEN || readKeychainSecret('zara-runner-token');
-  const businessId = flags.business || process.env.ZARA_RUNNER_BUSINESS_ID;
+  const cliBusinesses = flags.businesses || flags['business-ids'];
+  const cliBusiness = flags.business;
+  const businessIds = cliBusinesses
+    ? parseBusinessIds({ businessIds: cliBusinesses })
+    : cliBusiness
+      ? parseBusinessIds({ businessId: cliBusiness })
+      : parseBusinessIds({
+          businessIds: process.env.ZARA_RUNNER_BUSINESS_IDS,
+          businessId: process.env.ZARA_RUNNER_BUSINESS_ID,
+        });
   const voiceProvider = flags['voice-provider'] || process.env.ZARA_RUNNER_VOICE_PROVIDER;
   const voiceId = flags['voice-id'] || process.env.ZARA_RUNNER_VOICE_ID;
   const intervalMs = Number(flags['interval-ms'] || process.env.ZARA_RUNNER_INTERVAL_MS || 15_000);
 
   if (!serverUrl || !token) {
-    console.error('Usage: zara-runner-daemon [--server <url>] [--token <bearer-token>] [--business <id>] [--interval-ms 15000]');
-    console.error('Tip: store token in macOS Keychain under service "zara-runner-token" or set ZARA_RUNNER_TOKEN.');
+    console.error('Usage: zara-runner-daemon [--server <url>] [--token <bearer-token>] [--businesses <id1,id2,...> | --business <id>] [--interval-ms 15000]');
+    console.error('Tip: store token in macOS Keychain under service "zara-runner-token" or set ZARA_RUNNER_TOKEN; use ZARA_RUNNER_BUSINESS_IDS for round-robin polling.');
     process.exit(1);
   }
 
@@ -103,11 +148,16 @@ async function main() {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
-  console.log(`[zara-daemon] Polling ${serverUrl}${businessId ? ` (business ${businessId})` : ''} every ${intervalMs}ms`);
+  const scopeLabel = businessIds.length > 1
+    ? ` (round-robin ${businessIds.length} businesses: ${businessIds.join(', ')})`
+    : businessIds.length === 1
+      ? ` (business ${businessIds[0]})`
+      : '';
+  console.log(`[zara-daemon] Polling ${serverUrl}${scopeLabel} every ${intervalMs}ms`);
   await runDaemonLoop({
     serverUrl,
     token,
-    businessId,
+    businessIds,
     voiceProvider,
     voiceId,
     intervalMs,
