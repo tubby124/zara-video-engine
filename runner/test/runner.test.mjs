@@ -14,9 +14,10 @@ import {
   downloadPipVideos,
   runOnce,
   syncVoicesToServer,
+  validateRemoteUrl,
 } from '../cli.mjs';
 import { checkMemoryHeadroom, parseBusinessIds, runDaemonLoop } from '../daemon.mjs';
-import { readKeychainSecret, scrubSecrets } from '../scrub.mjs';
+import { isValidKeychainService, readKeychainSecret, scrubSecrets } from '../scrub.mjs';
 import { convertShotpackToStoryboard } from '../../director/shotpack-to-storyboard.mjs';
 import { validateStoryboardContract } from '../../engine/bin/contract-check.mjs';
 
@@ -781,6 +782,7 @@ test('runner downloadClaimMedia verifies sha256, rejects tampered bytes with MED
     const downloaded = await downloadClaimMedia({
       media: [{ asset_id: 'ast_1', url: `${base}/scene1.jpg`, sha256: `sha256:${goodSha}`, scene_n: 1, role: 'still' }],
       jobDir,
+      allowPrivateHosts: true,
     });
     assert.equal(downloaded.length, 1);
     assert.equal(downloaded[0].sha256, goodSha);
@@ -794,6 +796,7 @@ test('runner downloadClaimMedia verifies sha256, rejects tampered bytes with MED
       () => downloadClaimMedia({
         media: [{ asset_id: 'ast_bad', url: `${base}/scene1.jpg`, sha256: '0'.repeat(64), scene_n: 1, role: 'still' }],
         jobDir,
+        allowPrivateHosts: true,
       }),
       (err) => err?.code === 'MEDIA_INTEGRITY',
     );
@@ -1118,6 +1121,8 @@ test('downloadPipVideos fetches each unique pip_video_url once, names files per 
       storyboard,
       jobDir,
       token: 'tok_pip_runner_123456',
+      serverOrigin: base,
+      allowPrivateHosts: true,
       logFn: (m) => logs.push(m),
     });
     assert.equal(downloaded.length, 2, 'two unique URLs, one download each');
@@ -1145,11 +1150,11 @@ test('downloadPipVideos fetches each unique pip_video_url once, names files per 
     assert.deepEqual(untouched.downloaded, []);
 
     await assert.rejects(
-      () => downloadPipVideos({ storyboard: { ...sb, pip_video_url: `${base}/public/missing.mp4` }, jobDir }),
+      () => downloadPipVideos({ storyboard: { ...sb, pip_video_url: `${base}/public/missing.mp4` }, jobDir, allowPrivateHosts: true }),
       (err) => err?.code === 'PIP_DOWNLOAD_FAILED' && /HTTP 404/.test(err.message),
     );
     await assert.rejects(
-      () => downloadPipVideos({ storyboard: { ...sb, pip_video_url: `${base}/public/big.mp4` }, jobDir, maxTotalBytes: 8 }),
+      () => downloadPipVideos({ storyboard: { ...sb, pip_video_url: `${base}/public/big.mp4` }, jobDir, allowPrivateHosts: true, maxTotalBytes: 8 }),
       (err) => err?.code === 'MEDIA_TOO_LARGE',
     );
     assert.equal(existsSync(join(jobDir, 'media', 'pip-source.mp4')), true);
@@ -1216,4 +1221,248 @@ test('runner downloads storyboard.pip_video_url hands-free, wires scene.pip_vide
   } finally {
     mock.server.close();
   }
+});
+
+test('SSRF protection blocks loopback, RFC1918, metadata, IPv6, credentials, and unsafe redirects', async () => {
+  const blockedUrls = [
+    'file:///etc/passwd',
+    'ftp://example.com/a.mp4',
+    'https://user:pass@cdn.example.com/a.mp4',
+    'http://localhost/a.mp4',
+    'http://sub.localhost/a.mp4',
+    'http://127.0.0.1/a.mp4',
+    'http://127.255.0.1/a.mp4',
+    'http://0.0.0.0/a.mp4',
+    'http://10.0.0.1/a.mp4',
+    'http://172.16.0.1/a.mp4',
+    'http://172.31.255.254/a.mp4',
+    'http://192.168.1.10/a.mp4',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://metadata.google.internal/computeMetadata/v1/',
+    'http://[::1]/a.mp4',
+    'http://[fe80::1]/a.mp4',
+    'http://[fc00::1]/a.mp4',
+    'http://[::ffff:127.0.0.1]/a.mp4',
+    'http://[::ffff:169.254.169.254]/a.mp4',
+  ];
+  for (const url of blockedUrls) {
+    assert.throws(() => validateRemoteUrl(url), (err) => err?.code === 'MEDIA_URL_BLOCKED', `expected block for ${url}`);
+  }
+  assert.equal(validateRemoteUrl('https://cdn.example.com/video.mp4').hostname, 'cdn.example.com');
+
+  const jobDir = join(REPO_ROOT, '.tmp-ssrf-test-' + Date.now());
+  const { rmSync } = await import('node:fs');
+  try {
+    await assert.rejects(
+      () => downloadClaimMedia({
+        media: [{ asset_id: 'a1', url: 'http://169.254.169.254/latest/meta-data/', scene_n: 1, role: 'still' }],
+        jobDir,
+        fetchFn: () => { throw new Error('must not fetch blocked URL'); },
+      }),
+      (err) => err?.code === 'MEDIA_URL_BLOCKED',
+    );
+
+    const sb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-elevenlabs-v3.json'), 'utf8'));
+    await assert.rejects(
+      () => downloadPipVideos({
+        storyboard: { ...sb, pip_video_url: 'http://127.0.0.1:8080/secret.mp4' },
+        jobDir,
+        fetchFn: () => { throw new Error('must not fetch blocked PiP URL'); },
+      }),
+      (err) => err?.code === 'PIP_URL_BLOCKED',
+    );
+
+    // Redirect from public URL to metadata IP must be blocked before second fetch
+    const fetched = [];
+    await assert.rejects(
+      () => downloadClaimMedia({
+        media: [{ asset_id: 'redir', url: 'https://cdn.example.com/start.mp4', scene_n: 1, role: 'footage' }],
+        jobDir,
+        fetchFn: async (url, init) => {
+          fetched.push({ url, redirect: init.redirect });
+          return new Response('', { status: 302, headers: { location: 'http://169.254.169.254/latest' } });
+        },
+      }),
+      (err) => err?.code === 'MEDIA_URL_BLOCKED',
+    );
+    assert.equal(fetched.length, 1);
+    assert.equal(fetched[0].redirect, 'manual');
+
+    // Exceeding max redirect hops fails closed
+    await assert.rejects(
+      () => downloadClaimMedia({
+        media: [{ asset_id: 'loop', url: 'https://cdn.example.com/0.mp4', scene_n: 1, role: 'footage' }],
+        jobDir,
+        fetchFn: async (url) => new Response('', { status: 302, headers: { location: `${url}?next=1` } }),
+      }),
+      (err) => err?.code === 'MEDIA_URL_BLOCKED' && /redirect hops/i.test(err.message),
+    );
+  } finally {
+    rmSync(jobDir, { recursive: true, force: true });
+  }
+});
+
+test('origin-scoped Bearer auth never leaks token to external /runner/jobs/ URLs or cross-origin redirects', async () => {
+  const seenHeaders = [];
+  const jobDir = join(REPO_ROOT, '.tmp-auth-scope-' + Date.now());
+  const { rmSync } = await import('node:fs');
+  try {
+    await downloadClaimMedia({
+      media: [
+        { asset_id: 'ext', url: 'https://evil.example/runner/jobs/vjob_1/media/clip.mp4', scene_n: 1, role: 'footage' },
+        { asset_id: 'own', url: 'https://api.zara.example/runner/jobs/vjob_1/media/clip.mp4', scene_n: 2, role: 'footage' },
+      ],
+      jobDir,
+      token: 'tok_secret_runner_999',
+      serverOrigin: 'https://api.zara.example',
+      fetchFn: async (url, init) => {
+        seenHeaders.push({ url, auth: init.headers?.authorization || null });
+        if (url.startsWith('https://api.zara.example/')) {
+          return new Response('', { status: 302, headers: { location: 'https://cdn.zara.example/runner/jobs/vjob_1/final.mp4' } });
+        }
+        return new Response(Buffer.from('mp4-bytes'), { status: 200, headers: { 'content-type': 'video/mp4' } });
+      },
+    });
+    assert.equal(seenHeaders[0].auth, null, 'external /runner/jobs/ URL must not receive Bearer token');
+    assert.equal(seenHeaders[1].auth, 'Bearer tok_secret_runner_999', 'same-origin /runner/jobs/ URL receives Bearer token');
+    assert.equal(seenHeaders[2].auth, null, 'cross-origin redirect strips Bearer token');
+  } finally {
+    rmSync(jobDir, { recursive: true, force: true });
+  }
+});
+
+test('path traversal, extension allowlist, Content-Length pre-check, timeout, and partial batch cleanup', async () => {
+  const jobDir = join(REPO_ROOT, '.tmp-media-hardening-' + Date.now());
+  const { existsSync, readdirSync, rmSync } = await import('node:fs');
+  try {
+    // Disallowed extension (.sh) falls back to safe extension
+    const downloaded = await downloadClaimMedia({
+      media: [{ asset_id: '../../evil', url: 'https://cdn.example.com/payload.sh', scene_n: 1, role: '../still' }],
+      jobDir,
+      fetchFn: async () => new Response(Buffer.from('ok'), { status: 200 }),
+    });
+    assert.ok(downloaded[0].localPath.endsWith('.mp4'));
+    assert.ok(!downloaded[0].localPath.includes('..'));
+
+    // Invalid scene_n rejected
+    await assert.rejects(
+      () => downloadClaimMedia({
+        media: [{ asset_id: 'bad_n', url: 'https://cdn.example.com/a.mp4', scene_n: -1, role: 'footage' }],
+        jobDir,
+        fetchFn: async () => new Response(Buffer.from('ok'), { status: 200 }),
+      }),
+      (err) => err?.code === 'MEDIA_INVALID',
+    );
+
+    // Content-Length pre-check rejects before reading body
+    let bodyRead = false;
+    await assert.rejects(
+      () => downloadClaimMedia({
+        media: [{ asset_id: 'big', url: 'https://cdn.example.com/huge.mp4', scene_n: 1, role: 'footage' }],
+        jobDir,
+        maxTotalBytes: 100,
+        fetchFn: async () => ({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-length': '500', 'content-type': 'video/mp4' }),
+          arrayBuffer: async () => { bodyRead = true; return new ArrayBuffer(500); },
+        }),
+      }),
+      (err) => err?.code === 'MEDIA_TOO_LARGE',
+    );
+    assert.equal(bodyRead, false);
+
+    // Timeout signal forwarded
+    let sawSignal = false;
+    await assert.rejects(
+      () => downloadClaimMedia({
+        media: [{ asset_id: 'slow', url: 'https://cdn.example.com/slow.mp4', scene_n: 1, role: 'footage' }],
+        jobDir,
+        timeoutMs: 20,
+        fetchFn: async (_url, init) => {
+          sawSignal = Boolean(init.signal);
+          await new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+        },
+      }),
+      /aborted/,
+    );
+    assert.equal(sawSignal, true);
+
+    // Mid-batch failure cleans up files written in that batch
+    const batchDir = join(jobDir, 'batch');
+    await assert.rejects(
+      () => downloadClaimMedia({
+        media: [
+          { asset_id: 'first_ok', url: 'https://cdn.example.com/1.mp4', scene_n: 1, role: 'footage' },
+          { asset_id: 'second_fail', url: 'https://cdn.example.com/2.mp4', scene_n: 2, role: 'footage' },
+        ],
+        jobDir: batchDir,
+        fetchFn: async (url) => url.endsWith('1.mp4')
+          ? new Response(Buffer.from('ok'), { status: 200, headers: { 'content-type': 'video/mp4' } })
+          : new Response('err', { status: 500 }),
+      }),
+      (err) => err?.code === 'MEDIA_DOWNLOAD_FAILED',
+    );
+    const remaining = existsSync(join(batchDir, 'media')) ? readdirSync(join(batchDir, 'media')) : [];
+    assert.deepEqual(remaining, [], 'partial batch files must be cleaned up on failure');
+  } finally {
+    rmSync(jobDir, { recursive: true, force: true });
+  }
+});
+
+test('isValidKeychainService, readKeychainSecret, and scrubSecrets handle edge cases', () => {
+  assert.equal(isValidKeychainService('elevenlabs-api'), true);
+  assert.equal(isValidKeychainService('-flag'), false);
+  assert.equal(isValidKeychainService('bad/service'), false);
+  assert.equal(isValidKeychainService('has space'), false);
+  assert.equal(isValidKeychainService(''), false);
+
+  let spawned = false;
+  assert.equal(readKeychainSecret('-malicious', {
+    platform: 'darwin',
+    spawnSyncFn: () => { spawned = true; return { status: 0, stdout: 'nope' }; },
+  }), null);
+  assert.equal(spawned, false, 'invalid service name must never invoke security CLI');
+
+  const raw = 'https://user:p@ss@host.example/a?X-Amz-Signature=deadbeef&token=abc123 ' +
+    'sk-proj-1234567890abcdef el_1234567890abcdef fal_1234567890abcdef ' +
+    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.signature123 ' +
+    'Authorization: Basic dXNlcjpwYXNzMTIzNDU2';
+  const scrubbed = scrubSecrets(raw, ['short', 'super_secret_value', 'super_secret']);
+  assert.ok(!scrubbed.includes('p@ss'));
+  assert.ok(!scrubbed.includes('deadbeef'));
+  assert.ok(!scrubbed.includes('abc123'));
+  assert.ok(!scrubbed.includes('sk-proj-1234567890abcdef'));
+  assert.ok(!scrubbed.includes('el_1234567890abcdef'));
+  assert.ok(!scrubbed.includes('fal_1234567890abcdef'));
+  assert.ok(!scrubbed.includes('eyJhbGciOiJIUzI1NiJ9'));
+  assert.ok(!scrubbed.includes('dXNlcjpwYXNzMTIzNDU2'));
+});
+
+test('checkMemoryHeadroom fails closed on malformed or failing probes without NaN', () => {
+  const darwinThrow = checkMemoryHeadroom({
+    platform: 'darwin',
+    spawnSyncFn: () => { throw new Error('exec failed'); },
+  });
+  assert.equal(darwinThrow.ok, false);
+  assert.equal(Number.isNaN(darwinThrow.freePct), false);
+
+  const darwinBadOut = checkMemoryHeadroom({
+    platform: 'darwin',
+    spawnSyncFn: () => ({ status: 0, stdout: 'garbage output', stderr: '' }),
+  });
+  assert.equal(darwinBadOut.ok, false);
+
+  const linuxMissing = checkMemoryHeadroom({
+    platform: 'linux',
+    readFileSyncFn: () => { throw new Error('ENOENT'); },
+  });
+  assert.equal(linuxMissing.ok, false);
+
+  const linuxZeroTotal = checkMemoryHeadroom({
+    platform: 'linux',
+    readFileSyncFn: () => 'MemTotal: 0 kB\nMemAvailable: 0 kB\n',
+  });
+  assert.equal(linuxZeroTotal.ok, false);
+  assert.equal(Number.isNaN(linuxZeroTotal.freePct), false);
 });

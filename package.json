@@ -19,6 +19,7 @@
     "test:runner": "node --test runner/test/runner.test.mjs",
     "test:presets": "node --test presets/test/presets.test.mjs",
     "test:cinematic": "python3 -m unittest discover -s engine/templates/cinematic-short -p 'test_*.py' && python3 -m unittest discover -s engine/skills/cinematic-short/scripts -p 'test_*.py'",
-    "test": "npm run validate:contracts && npm run lint:styles && npm run test:engine && npm run test:presets && npm run test:runner && npm run test:cinematic"
+    "test:python": "python3 -m unittest discover -s engine/test -p 'test_*.py'",
+    "test": "npm run validate:contracts && npm run lint:styles && npm run test:engine && npm run test:presets && npm run test:runner && npm run test:cinematic && npm run test:python"
   }
 }

@@ -9,7 +9,7 @@ Writes qa.json (the report) and qa.png (a contact sheet: face box green, caption
 app safe zone grey) next to the video. Exit code 0 = PASS (warnings allowed), 1 = FAIL. Every problem has a `fix`.
 The checks and the loop around them are described in skills/quality-check/SKILL.md.
 """
-import argparse, difflib, json, os, re, subprocess, sys
+import argparse, difflib, json, math, os, re, subprocess, sys
 from pathlib import Path
 import cv2
 import numpy as np
@@ -25,7 +25,10 @@ VOICE_LUFS = float(settings().get('audio', {}).get('voiceLufs', -14))   # the ho
 
 
 def run(*command):
-    return subprocess.run(list(map(str, command)), text=True, capture_output=True)
+    try:
+        return subprocess.run(list(map(str, command)), text=True, capture_output=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess(list(map(str, command)), 1, stdout='', stderr=str(exc))
 
 
 def _ffmpeg_log(video, *options):
@@ -36,14 +39,57 @@ def flag(issues, check, level, msg, fix, **more):
     """Record one finding. `more`: at (seconds), and anything else the report should carry."""
     issues.append(dict(check=check, level=level, msg=msg, fix=fix, **more))
 
+
+def _safe_float(val, default=0.0):
+    try:
+        v = float(val)
+        return v if math.isfinite(v) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(val, default=0):
+    try:
+        v = int(val)
+        return v
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_fps(raw):
+    if raw is None:
+        return 0.0
+    s = str(raw).strip()
+    if not s:
+        return 0.0
+    if '/' in s:
+        parts = s.split('/', 1)
+        num = _safe_float(parts[0], 0.0)
+        den = _safe_float(parts[1], 0.0)
+        return num / den if den > 0 else 0.0
+    v = _safe_float(s, 0.0)
+    return v if v > 0 else 0.0
+
+
 def probe(video):
     asked = 'stream=codec_type,width,height,r_frame_rate:format=duration'
-    found = json.loads(run('ffprobe', '-v', 'error', '-show_entries', asked, '-of', 'json', video).stdout or '{}')
-    streams = found.get('streams', [])
-    picture = next((s for s in streams if s['codec_type'] == 'video'), {})
-    frames, per = picture.get('r_frame_rate', '0/1').split('/')
-    return dict(w=picture.get('width', 0), h=picture.get('height', 0), fps=float(frames) / max(1.0, float(per)),
-                dur=float(found.get('format', {}).get('duration', 0)), audio=any(s['codec_type'] == 'audio' for s in streams))
+    res = run('ffprobe', '-v', 'error', '-show_entries', asked, '-of', 'json', video)
+    try:
+        found = json.loads(res.stdout or '{}') if res.returncode == 0 else {}
+    except (json.JSONDecodeError, TypeError):
+        found = {}
+    if not isinstance(found, dict):
+        found = {}
+    streams = found.get('streams') if isinstance(found.get('streams'), list) else []
+    picture = next((s for s in streams if isinstance(s, dict) and s.get('codec_type') == 'video'), {})
+    fmt_info = found.get('format') if isinstance(found.get('format'), dict) else {}
+    return dict(
+        w=max(0, _safe_int(picture.get('width'), 0)),
+        h=max(0, _safe_int(picture.get('height'), 0)),
+        fps=_parse_fps(picture.get('r_frame_rate', '0/1')),
+        dur=max(0.0, _safe_float(fmt_info.get('duration'), 0.0)),
+        audio=any(isinstance(s, dict) and s.get('codec_type') == 'audio' for s in streams),
+    )
 
 
 def ranges(times, gap=0.2):
@@ -62,8 +108,18 @@ def fmt(spans, limit=6):
     return ', '.join(shown) + (f' (+{extra} more)' if extra > 0 else '')
 
 
-def area(r): return max(0, r[2] - r[0]) * max(0, r[3] - r[1])
-def overlap(a, b): return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+def area(r):
+    if not r or len(r) < 4:
+        return 0
+    return max(0, r[2] - r[0]) * max(0, r[3] - r[1])
+
+
+def overlap(a, b):
+    if not a or not b or len(a) < 4 or len(b) < 4:
+        return 0
+    return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+
+
 def face_box(f):
     """The tracker's box with the forehead added: what a caption must never touch (placement keeps a wider margin)."""
     x0, y0, x1, y1 = f; h = y1 - y0
@@ -73,8 +129,19 @@ def face_box(f):
 class Occupancy:
     """out/occupancy.json: where graphics are drawn, one bit per cell, a few samples a second."""
     def __init__(self, j):
-        self.fps, self.cell = j['fps'], j['cell']; n = j['rows'] * j['cols']
-        self.maps = [np.unpackbits(np.frombuffer(bytes.fromhex(h), np.uint8))[:n].reshape(j['rows'], j['cols']) for h in j['frames']]
+        self.fps = max(0.0, _safe_float(j.get('fps'), 0.0))
+        self.cell = max(1, _safe_int(j.get('cell'), 1))
+        rows = max(1, _safe_int(j.get('rows'), 1))
+        cols = max(1, _safe_int(j.get('cols'), 1))
+        n = rows * cols
+        self.maps = []
+        for h in (j.get('frames') or []):
+            try:
+                bits = np.unpackbits(np.frombuffer(bytes.fromhex(h), np.uint8))[:n]
+                if len(bits) == n:
+                    self.maps.append(bits.reshape(rows, cols))
+            except (ValueError, TypeError):
+                continue
 
     def covered(self, t, r):
         if not self.maps: return 0.0
@@ -127,12 +194,29 @@ def check_mix(folder, video, issues):
     (out/sound-report.json, written by pipeline/sounds.py) does not show are a FAIL, not a silent miss."""
     sb_path, rp = os.path.join(os.path.dirname(folder), 'storyboard.json'), os.path.join(folder, 'sound-report.json')
     if os.path.basename(video) != 'cut.mp4' or not os.path.isfile(sb_path): return
-    sb = json.load(open(sb_path)); want_music, want_sounds = bool(sb.get('music')), len(sb.get('sounds') or [])
+    try:
+        with open(sb_path, encoding='utf-8') as f:
+            sb = json.load(f)
+    except (OSError, json.JSONDecodeError, TypeError):
+        issues.append(dict(check='mix', level=FAIL, msg='storyboard.json is unreadable or corrupt', fix='fix storyboard.json and re-run make'))
+        return
+    if not isinstance(sb, dict):
+        return
+    want_music, want_sounds = bool(sb.get('music')), len(sb.get('sounds') or [])
     if not (want_music or want_sounds): return
-    r = json.load(open(rp)) if os.path.isfile(rp) else None
-    if r is None: issues.append(dict(check='mix', level=FAIL, msg='the storyboard has music or sound effects but there is no mix report', fix='npm run make <name> --no-cache')); return
+    r = None
+    if os.path.isfile(rp):
+        try:
+            with open(rp, encoding='utf-8') as f:
+                r = json.load(f)
+        except (OSError, json.JSONDecodeError, TypeError):
+            r = None
+    if not isinstance(r, dict):
+        issues.append(dict(check='mix', level=FAIL, msg='the storyboard has music or sound effects but there is no mix report', fix='npm run make <name> --no-cache'))
+        return
     if want_music and (r.get('levelsVsVoice') or {}).get('musicUnderWords') is None:
-        issues.append(dict(check='mix', level=FAIL, msg=f"storyboard music '{sb['music'].get('name')}' is not in the mix", fix='the music never reached pipeline/sounds.py: check the plan combine.mjs writes, then npm run make <name> --no-cache'))
+        music_name = sb['music'].get('name') if isinstance(sb.get('music'), dict) else sb.get('music')
+        issues.append(dict(check='mix', level=FAIL, msg=f"storyboard music '{music_name}' is not in the mix", fix='the music never reached pipeline/sounds.py: check the plan combine.mjs writes, then npm run make <name> --no-cache'))
     got = len(r['sounds']) if isinstance(r.get('sounds'), list) else r.get('sounds')
     if isinstance(got, int) and got < want_sounds:
         issues.append(dict(check='mix', level=FAIL, msg=f'{got} of {want_sounds} storyboard sound effects are in the mix', fix='a sound file is missing or timed past the end; see out/sound-report.json'))
@@ -148,10 +232,15 @@ def check_picture(video, p, issues):
 
 
 def check_layout(layout, issues, info):
-    W, H = layout['W'], layout['H']; sx, sy = W / 1080, H / 1920; occ = Occupancy(layout['occupancy']) if layout.get('occupancy') else None
+    if not isinstance(layout, dict):
+        return
+    W = max(1, _safe_int(layout.get('W'), 1080))
+    H = max(1, _safe_int(layout.get('H'), 1920))
+    sx, sy = W / 1080, H / 1920
+    occ = Occupancy(layout['occupancy']) if isinstance(layout.get('occupancy'), dict) else None
     z = {k: v * (sx if k in ('left', 'right', 'right_low') else sy) for k, v in SAFE.items()}; tol = 6 * sx
     on_face, off_safe, clash, cover, lost, worst, high, on_text = [], [], [], [], 0, (0, None), [], []
-    frames = layout['frames']
+    frames = layout.get('frames') or []
     for fr in frames:
         t, cap, face = fr['t'], (fr.get('caption') or {}).get('rect'), fr.get('face')
         if fr.get('cutaway'): continue                      # a full-screen graphic: no face, captions sit on it by design
@@ -229,10 +318,13 @@ def similar(a, b): return a == b or (min(len(a), len(b)) >= 4 and difflib.Sequen
 
 def check_sync(lay, issues, info):
     """Every word, while it is being said, must be in the caption on screen; captions must not hang on long after the words."""
-    if not lay.get('captions') or not lay.get('words'): return
+    if not isinstance(lay, dict) or not lay.get('captions') or not lay.get('words'): return
+    fps = _safe_float(lay.get('fps'), 0.0)
+    if fps <= 0:
+        return
     words = [(norm(w), a, b) for w, a, b in lay['words'] if norm(w)]
-    step = 1 / lay['fps']; spoken, bad, missing, linger, examples = 0, [], [], [], []
-    for seen in lay['frames']:
+    step = 1.0 / fps; spoken, bad, missing, linger, examples = 0, [], [], [], []
+    for seen in (lay.get('frames') or []):
         t, cap = seen['t'], seen.get('caption')
         if seen.get('hidden'): continue
         cur = next((w for w in words if w[1] + .1 <= t < w[2]), None)
@@ -257,31 +349,65 @@ def check_sync(lay, issues, info):
                               fix='the words end earlier than the caption: re-transcribe, or add a captionBreaks entry at the next word'))
 
 
+def _load_cached_words(cache):
+    try:
+        with open(cache, encoding='utf-8') as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get('words'), list):
+            return data['words']
+    except (OSError, json.JSONDecodeError, TypeError):
+        return None
+    return None
+
+
 def transcribe(video, folder):
     """What is actually heard in the finished video (local faster-whisper, cached in out/heard.json). None if the transcriber is not installed."""
     cache, stamp_file = os.path.join(folder, 'heard.json'), os.path.join(folder, 'heard-audio.txt')
-    if os.path.isfile(cache) and os.path.getmtime(cache) >= os.path.getmtime(video): return json.load(open(cache))['words']
+    if os.path.isfile(cache) and os.path.isfile(video) and os.path.getmtime(cache) >= os.path.getmtime(video):
+        cached = _load_cached_words(cache)
+        if cached is not None:
+            return cached
     # a re-make that changed only the picture keeps the very same sound: what was heard last time still holds
     # (a fingerprint of the decoded audio, a second or two, against a minute or more of listening again)
     r = run('ffmpeg', '-v', 'error', '-i', video, '-map', '0:a:0', '-f', 'md5', '-')
     audio = r.stdout.strip() if r.returncode == 0 else None
-    if audio and os.path.isfile(cache) and os.path.isfile(stamp_file) and open(stamp_file).read().strip() == audio:
-        os.utime(cache); return json.load(open(cache))['words']
+    if audio and os.path.isfile(cache) and os.path.isfile(stamp_file):
+        try:
+            with open(stamp_file, encoding='utf-8') as f:
+                stamped = f.read().strip()
+        except OSError:
+            stamped = None
+        if stamped == audio:
+            cached = _load_cached_words(cache)
+            if cached is not None:
+                os.utime(cache)
+                return cached
     py = os.path.join(ROOT, '.tools/venv-transcribe', 'Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     if not os.path.isfile(py): return None
-    r = subprocess.run([py, os.path.join(ROOT, 'pipeline/transcribe.py'), video, cache, os.path.join(ROOT, '.tools/transcribe-models'), '--clean'], capture_output=True, text=True)
+    try:
+        r = subprocess.run([py, os.path.join(ROOT, 'pipeline/transcribe.py'), video, cache, os.path.join(ROOT, '.tools/transcribe-models'), '--clean'], capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
     if r.returncode != 0 or not os.path.isfile(cache): return None
-    if audio: open(stamp_file, 'w').write(audio + '\n')
-    return json.load(open(cache))['words']
+    if audio:
+        try:
+            with open(stamp_file, 'w', encoding='utf-8') as f:
+                f.write(audio + '\n')
+        except OSError:
+            pass
+    return _load_cached_words(cache)
 
 
 def check_heard(video, folder, lay, issues, info):
     """Listen to the finished video and compare: every word heard should be in the captions around that moment, and every caption word should be heard."""
-    if not lay or not lay.get('captions') or not lay.get('words'): return
+    if not isinstance(lay, dict) or not lay.get('captions') or not lay.get('words'): return
+    fps = _safe_float(lay.get('fps'), 0.0)
+    if fps <= 0:
+        return
     heard = transcribe(video, folder)
     if heard is None:
         issues.append(dict(check='captions-heard', level=WARN, msg='could not listen to the video, so the captions were only checked against words.json', fix='install the transcriber: npm run setup')); return
-    frames, step = lay['frames'], 1 / lay['fps']
+    frames, step = (lay.get('frames') or []), 1.0 / fps
     def shown(t, pad=.4):
         i0, i1 = max(0, int((t - pad) / step)), min(len(frames), int((t + pad) / step) + 1)
         fs = [f for f in frames[i0:i1] if abs(f['t'] - t) <= pad + step]
@@ -307,20 +433,29 @@ def check_heard(video, folder, lay, issues, info):
 def caption_background(video, p, lay, times):
     """Median colour behind each caption at the given times, from the finished picture (frames read once, 2 per second)."""
     want = sorted(times); out = {}
-    if not want: return out
+    w, h = _safe_int(p.get('w'), 0), _safe_int(p.get('h'), 0)
+    if not want or w <= 0 or h <= 0:
+        return out
     # exact source frames every half second (select by frame number: the fps filter resamples and can hand back a
     # frame from just after a cut, pairing one shot's caption with the next shot's picture)
-    step = max(1, round(lay.get('fps', 30) / 2))
-    proc = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', video, '-vf', f"select=not(mod(n\\,{step}))", '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
-    n, size = 0, p['w'] * p['h'] * 3
+    step = max(1, round(_safe_float(lay.get('fps'), 30.0) / 2))
     try:
-        while want:
+        proc = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', video, '-vf', f"select=not(mod(n\\,{step}))", '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
+    except OSError:
+        return out
+    n, size = 0, w * h * 3
+    try:
+        while want and proc.stdout is not None:
             buf = proc.stdout.read(size)
             if len(buf) < size: break
             t = n / 2; n += 1
             if abs(want[0] - t) > .26: continue
-            out[want.pop(0)] = np.frombuffer(buf, np.uint8).reshape(p['h'], p['w'], 3)
-    finally: proc.kill()
+            out[want.pop(0)] = np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+    finally:
+        try: proc.kill()
+        except OSError: pass
+        try: proc.wait(timeout=2)
+        except (OSError, subprocess.SubprocessError): pass
     return out
 
 
@@ -331,9 +466,14 @@ def lum(c):
 
 def check_readability(lay, issues, video=None, p=None):
     """Caption letters big enough and in contrast with what is behind them; text inside graphics not too small."""
-    if not lay: return
-    sx = lay['W'] / 1080; step = 1 / lay['fps']
-    caps = [(f['t'], f['caption']) for f in lay['frames'] if f.get('caption')]
+    if not isinstance(lay, dict): return
+    W = max(1, _safe_int(lay.get('W'), 1080))
+    fps = _safe_float(lay.get('fps'), 0.0)
+    if fps <= 0:
+        return
+    sx = W / 1080; step = 1.0 / fps
+    frames = lay.get('frames') or []
+    caps = [(f['t'], f['caption']) for f in frames if f.get('caption')]
     tiny = [t for t, c in caps if c.get('font') and c['font'] < 28 * sx]; small = [t for t, c in caps if c.get('font') and 28 * sx <= c['font'] < 34 * sx]
     if tiny: issues.append(dict(check='text-size', level=FAIL, at=tiny[0], msg=f"caption letters under 28 px at {fmt(ranges(tiny, step * 2))} (smallest {min(c['font'] for _, c in caps if c.get('font'))} px)",
                                 fix='a bigger caption style, or shorter phrases (captionBreaks) and more room so placement does not have to shrink them'))
@@ -386,13 +526,23 @@ def check_readability(lay, issues, video=None, p=None):
 
 def _still(video, t, w, h):
     """One frame of the video at t seconds (BGR), or None when it cannot be read."""
-    grab = ['ffmpeg', '-v', 'error', '-ss', f'{t:.3f}', '-i', video, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-']
-    raw = subprocess.run(grab, capture_output=True).stdout
+    if w <= 0 or h <= 0 or not math.isfinite(t):
+        return None
+    grab = ['ffmpeg', '-v', 'error', '-ss', f'{max(0.0, t):.3f}', '-i', video, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-']
+    try:
+        res = subprocess.run(grab, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    raw = res.stdout
     return np.frombuffer(raw[:w * h * 3], np.uint8).reshape(h, w, 3).copy() if len(raw) >= w * h * 3 else None
 
 def sheet(video, p, lay, issues, out):
     """8 evenly spaced frames plus each problem's moment, with the face, caption and safe-zone boxes drawn."""
-    w, h = p['w'], p['h']
+    w, h = _safe_int(p.get('w'), 0), _safe_int(p.get('h'), 0)
+    if w <= 0 or h <= 0:
+        return None
     flagged, spread = [i['at'] for i in issues if 'at' in i], [p['dur'] * (k + .5) / 8 for k in range(8)]
     kx, ky = (w / lay['W'], h / lay['H']) if lay else (w / 1080, h / 1920)
     tiles = []
@@ -430,14 +580,22 @@ def main():
     if args.preview:            # before the make: placement, captions against the words, text size, contrast where the caption has its own box or outline
         lp = os.path.join(folder, 'layout-preview.json')
         if not os.path.isfile(lp): sys.exit(f'No preview yet. Run: npm run qa {args.target} --preview')
-        lay = json.load(open(lp)); info = {'preview': True, 'duration': round(lay['frames'][-1]['t'], 2) if lay['frames'] else 0}
+        with open(lp, encoding='utf-8') as f:
+            lay = json.load(f)
+        info = {'preview': True, 'duration': round(lay['frames'][-1]['t'], 2) if lay.get('frames') else 0}
         check_layout(lay, issues, info); check_sync(lay, issues, info); check_readability(lay, issues)
         report(issues, info, os.path.join(folder, 'qa-preview.json'), args.json, f"preview of {args.target}, {info['duration']} s (audio, picture and words heard are checked on the finished video)")
         return
     video = args.target if args.target.endswith('.mp4') else os.path.join(folder, 'cut.mp4')
     if not os.path.isfile(video): sys.exit(f'No video at {video}. Make it first: npm run make {args.target}')
     lp = os.path.join(folder, 'layout.json')
-    lay = json.load(open(lp)) if os.path.isfile(lp) and os.path.getmtime(lp) >= os.path.getmtime(video) - 600 else None
+    lay = None
+    if os.path.isfile(lp) and os.path.getmtime(lp) >= os.path.getmtime(video) - 600:
+        try:
+            with open(lp, encoding='utf-8') as f:
+                lay = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            lay = None
     p = probe(video); info = {'video': os.path.abspath(video), 'size': f"{p['w']}x{p['h']}", 'fps': round(p['fps'], 2), 'duration': round(p['dur'], 2)}
     check_format(p, issues); check_audio(video, p, issues, info); check_mix(folder, video, issues); check_picture(video, p, issues)
     if lay:
@@ -451,7 +609,8 @@ def main():
 def report(issues, info, path, as_json, headline, sheet_path=None):
     status = FAIL if any(i['level'] == FAIL for i in issues) else 'PASS'
     rep = dict(status=status, **info, issues=issues, **({'sheet': sheet_path} if sheet_path else {}))
-    json.dump(rep, open(path, 'w'), indent=1)
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(rep, f, indent=1)
     if as_json: print(json.dumps(rep, indent=1))
     else:
         print(f'{status}: {headline}')
