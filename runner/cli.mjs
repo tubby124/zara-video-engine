@@ -661,6 +661,9 @@ function restoreEnv(snapshot) {
   }
 }
 
+// "*" asks the server for the oldest queued job across every business this runner key may serve.
+export const WILDCARD_BUSINESS_ID = '*';
+
 export async function runOnce({
   serverUrl,
   token,
@@ -722,7 +725,13 @@ export async function runOnce({
   if (typeof job_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(job_id)) {
     throw Object.assign(new Error('INVALID_JOB_ID: claim returned an unsafe or missing job_id'), { code: 'INVALID_JOB_ID' });
   }
-  const resolvedBusinessId = businessId || storyboard?.business_id;
+  // A wildcard claim learns its business from the claimed job; every follow-up call must carry that real ID.
+  const isWildcardClaim = businessId === WILDCARD_BUSINESS_ID;
+  const claimedBusinessId = claim.business_id || storyboard?.business_id;
+  const resolvedBusinessId = isWildcardClaim ? claimedBusinessId : businessId || claimedBusinessId;
+  if (isWildcardClaim && !resolvedBusinessId) {
+    throw new Error(`Wildcard claim for job ${job_id} did not return a business_id; update the Zara Studio server.`);
+  }
 
   let currentState = 'claimed';
   let currentProgress = 5;
@@ -884,7 +893,7 @@ export async function runOnce({
       throw new Error(`Complete rejected (${completeRes.status})`);
     }
     logFn(scrubSecrets(`Completed job ${job_id} (${manifest.duration_s}s, ${manifest.bytes} bytes, commit ${engineCommit})`, knownSecrets));
-    return { status: 'completed', job_id, completeBody };
+    return { status: 'completed', job_id, business_id: resolvedBusinessId, completeBody };
   } catch (err) {
     const code = err?.code || 'RENDER_FAILED';
     const safeMsg = scrubSecrets(err?.message || String(err), knownSecrets).slice(0, 1000);
@@ -892,7 +901,7 @@ export async function runOnce({
     try {
       await postJson(`${base}/runner/jobs/${job_id}/fail`, token, withBiz({ code, message: safeMsg }), fetchFn);
     } catch {}
-    return { status: 'failed', job_id, code, message: safeMsg };
+    return { status: 'failed', job_id, business_id: resolvedBusinessId, code, message: safeMsg };
   } finally {
     clearInterval(hbTimer);
     restoreEnv(envBackup);
@@ -913,12 +922,15 @@ async function main() {
   }
   const serverUrl = flags.server || process.env.ZARA_RUNNER_SERVER;
   const token = flags.token || process.env.ZARA_RUNNER_TOKEN || readKeychainSecret('zara-runner-token');
-  const businessId = flags.business || process.env.ZARA_RUNNER_BUSINESS_ID;
+  const wildcardEnv = String(process.env.ZARA_RUNNER_BUSINESS_IDS || '')
+    .split(',')
+    .some((part) => part.trim() === WILDCARD_BUSINESS_ID);
+  const businessId = flags.business || process.env.ZARA_RUNNER_BUSINESS_ID || (wildcardEnv ? WILDCARD_BUSINESS_ID : undefined);
   const keyMode = flags['key-mode'] || process.env.ZARA_RUNNER_KEY_MODE || 'local';
   const voiceProvider = flags['voice-provider'] || process.env.ZARA_RUNNER_VOICE_PROVIDER;
   const voiceId = flags['voice-id'] || process.env.ZARA_RUNNER_VOICE_ID;
   if (!serverUrl || !token) {
-    console.error('Usage: zara-runner --server <url> --token <bearer-token> [--business <id>] [--key-mode local|zara] [--once]');
+    console.error('Usage: zara-runner --server <url> --token <bearer-token> [--business <id>|"*"] [--key-mode local|zara] [--once]');
     process.exit(1);
   }
   const res = await runOnce({ serverUrl, token, businessId, keyMode, voiceProvider, voiceId });

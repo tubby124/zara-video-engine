@@ -6,7 +6,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { getEngineCommit, getRunnerId, runOnce, syncVoicesToServer } from './cli.mjs';
+import { WILDCARD_BUSINESS_ID, getEngineCommit, getRunnerId, runOnce, syncVoicesToServer } from './cli.mjs';
 import { readKeychainSecret, scrubSecrets } from './scrub.mjs';
 
 function defaultSleep(ms, signal) {
@@ -41,10 +41,11 @@ function splitIds(raw) {
   return out;
 }
 
+// "*" anywhere in the list wins: one wildcard poll already covers every business the runner key may serve.
 export function parseBusinessIds({ businessIds, businessId } = {}) {
   const primary = splitIds(businessIds);
-  if (primary.length > 0) return primary;
-  return splitIds(businessId);
+  const resolved = primary.length > 0 ? primary : splitIds(businessId);
+  return resolved.includes(WILDCARD_BUSINESS_ID) ? [WILDCARD_BUSINESS_ID] : resolved;
 }
 
 function parseSwapMb(text) {
@@ -194,6 +195,9 @@ export async function runDaemonLoop({
   const safeMaxBackoffMs = Number.isFinite(maxBackoffMs) && maxBackoffMs >= safeIntervalMs ? maxBackoffMs : Math.max(60_000, safeIntervalMs);
   const resolvedIds = parseBusinessIds({ businessIds, businessId });
   const targets = resolvedIds.length > 0 ? resolvedIds : [undefined];
+  const wildcard = resolvedIds.length === 1 && resolvedIds[0] === WILDCARD_BUSINESS_ID;
+  // Wildcard mode learns real business IDs from claimed jobs; voice sync needs real IDs, never "*".
+  const seenBusinessIds = new Set();
   let cursor = 0;
   let idleStreak = 0;
   let iterations = 0;
@@ -206,6 +210,8 @@ export async function runDaemonLoop({
     if (signal?.aborted) return;
     if (keyMode !== 'local' || resolvedIds.length === 0 || !syncVoicesFn) return;
     if (process.env.ZARA_RUNNER_SKIP_VOICE_SYNC === '1') return;
+    const syncTargets = wildcard ? [...seenBusinessIds] : resolvedIds;
+    if (syncTargets.length === 0) return;
     const now = nowFn();
     if (lastVoiceSyncAt > 0 && now - lastVoiceSyncAt < voiceSyncIntervalMs) return;
     lastVoiceSyncAt = now;
@@ -216,7 +222,7 @@ export async function runDaemonLoop({
       await syncVoicesFn({
         serverUrl,
         token,
-        businessIds: resolvedIds,
+        businessIds: syncTargets,
         apiKey: elevenKey,
         logFn,
       });
@@ -264,6 +270,11 @@ export async function runDaemonLoop({
         logFn,
       });
       errorStreak = 0;
+      if (wildcard && typeof result?.business_id === 'string' && result.business_id && !seenBusinessIds.has(result.business_id)) {
+        seenBusinessIds.add(result.business_id);
+        // A newly seen business has never received this runner's voice catalog; sync on the next pass.
+        lastVoiceSyncAt = 0;
+      }
     } catch (err) {
       errorStreak++;
       idleStreak = 0;
@@ -321,8 +332,8 @@ async function main() {
   const intervalMs = Number(flags['interval-ms'] || process.env.ZARA_RUNNER_INTERVAL_MS || 15_000);
 
   if (!serverUrl || !token) {
-    console.error('Usage: zara-runner-daemon [--server <url>] [--token <bearer-token>] [--key-mode local|zara] [--businesses <id1,id2,...> | --business <id>] [--interval-ms 15000]');
-    console.error('Tip: store token in macOS Keychain under service "zara-runner-token" or set ZARA_RUNNER_TOKEN; use ZARA_RUNNER_BUSINESS_IDS for round-robin polling.');
+    console.error('Usage: zara-runner-daemon [--server <url>] [--token <bearer-token>] [--key-mode local|zara] [--businesses <id1,id2,...>|"*" | --business <id>] [--interval-ms 15000]');
+    console.error('Tip: store token in macOS Keychain under service "zara-runner-token" or set ZARA_RUNNER_TOKEN; use ZARA_RUNNER_BUSINESS_IDS for round-robin polling, or ZARA_RUNNER_BUSINESS_IDS="*" to serve every business in the workspace.');
     process.exit(1);
   }
 
@@ -331,11 +342,13 @@ async function main() {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
-  const scopeLabel = businessIds.length > 1
-    ? ` (round-robin ${businessIds.length} businesses: ${businessIds.join(', ')})`
-    : businessIds.length === 1
-      ? ` (business ${businessIds[0]})`
-      : '';
+  const scopeLabel = businessIds.length === 1 && businessIds[0] === WILDCARD_BUSINESS_ID
+    ? ' (all businesses in the workspace)'
+    : businessIds.length > 1
+      ? ` (round-robin ${businessIds.length} businesses: ${businessIds.join(', ')})`
+      : businessIds.length === 1
+        ? ` (business ${businessIds[0]})`
+        : '';
   console.log(`[zara-daemon] Polling ${serverUrl}${scopeLabel} every ${intervalMs}ms (keyMode=${keyMode}, commit=${getEngineCommit()})`);
   await runDaemonLoop({
     serverUrl,

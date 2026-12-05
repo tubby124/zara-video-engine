@@ -1490,3 +1490,307 @@ test('runOnce rejects an unsafe job_id from the claim before touching disk', asy
     assert.equal(renderCalled, false);
   }
 });
+
+function createWildcardServer({ storyboard, styleProfile, claimedBusinessId, includeBusinessId = true }) {
+  const claims = [];
+  const heartbeats = [];
+  const uploads = [];
+  const completions = [];
+  const failures = [];
+  let queued = true;
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const rawBody = Buffer.concat(chunks);
+    const jsonBody = () => JSON.parse(rawBody.toString('utf8') || '{}');
+    const ok = (payload) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(payload));
+    };
+
+    if (req.method === 'POST' && url.pathname === '/runner/claim') {
+      claims.push(jsonBody());
+      if (!queued) {
+        res.writeHead(204).end();
+        return;
+      }
+      queued = false;
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const biz = encodeURIComponent(claimedBusinessId);
+      ok({
+        job_id: 'vjob_wild_001',
+        ...(includeBusinessId ? { business_id: claimedBusinessId } : {}),
+        storyboard,
+        style_profile: styleProfile,
+        video_upload_url: `${base}/runner/jobs/vjob_wild_001/upload/video?businessId=${biz}`,
+        cover_upload_url: `${base}/runner/jobs/vjob_wild_001/upload/cover?businessId=${biz}`,
+        contact_sheet_upload_url: `${base}/runner/jobs/vjob_wild_001/upload/contact_sheet?businessId=${biz}`,
+      });
+      return;
+    }
+    if (req.method === 'POST' && /\/heartbeat$/.test(url.pathname)) {
+      heartbeats.push(jsonBody());
+      ok({ ok: true });
+      return;
+    }
+    const upMatch = /^\/runner\/jobs\/[^/]+\/upload\/([a-z_]+)$/.exec(url.pathname);
+    if (req.method === 'PUT' && upMatch) {
+      uploads.push({ kind: upMatch[1], businessId: url.searchParams.get('businessId') });
+      ok({ upload_id: `upl_${upMatch[1]}` });
+      return;
+    }
+    if (req.method === 'POST' && /\/complete$/.test(url.pathname)) {
+      completions.push(jsonBody());
+      ok({ ok: true });
+      return;
+    }
+    if (req.method === 'POST' && /\/fail$/.test(url.pathname)) {
+      failures.push(jsonBody());
+      ok({ ok: true });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  return { server, claims, heartbeats, uploads, completions, failures };
+}
+
+test('runner wildcard claim sends businessId "*" and routes heartbeat, uploads, complete and fail by the claimed business_id', async () => {
+  const storyboard = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const styleProfile = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/realtor-trust.json'), 'utf8'));
+  const claimedBusinessId = FOUR_BUSINESS_IDS[3];
+
+  // 1) Happy path: every follow-up call carries the real claimed business, never "*".
+  const mock = createWildcardServer({ storyboard, styleProfile, claimedBusinessId });
+  await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+  try {
+    const serverUrl = `http://127.0.0.1:${mock.server.address().port}`;
+    const res = await runOnce({
+      serverUrl,
+      token: 'tok_runner_wild_123456',
+      businessId: '*',
+      heartbeatIntervalMs: 50,
+      renderFn: stubRender,
+      logFn: () => {},
+    });
+    assert.equal(res.status, 'completed');
+    assert.equal(res.business_id, claimedBusinessId);
+    assert.equal(mock.claims.length, 1);
+    assert.equal(mock.claims[0].businessId, '*');
+    assert.ok(mock.heartbeats.length >= 3);
+    for (const hb of mock.heartbeats) assert.equal(hb.businessId, claimedBusinessId);
+    assert.deepEqual(mock.uploads.map((u) => u.kind).sort(), ['contact_sheet', 'cover', 'video']);
+    for (const up of mock.uploads) assert.equal(up.businessId, claimedBusinessId);
+    assert.equal(mock.completions.length, 1);
+    assert.equal(mock.completions[0].businessId, claimedBusinessId);
+    assert.equal(mock.completions[0].asset_upload_id, 'upl_video');
+
+    // Queue is empty now: the next wildcard poll is a clean idle.
+    const idle = await runOnce({ serverUrl, token: 'tok_runner_wild_123456', businessId: '*', renderFn: stubRender, logFn: () => {} });
+    assert.deepEqual(idle, { status: 'idle' });
+    assert.equal(mock.claims[1].businessId, '*');
+  } finally {
+    mock.server.close();
+  }
+
+  // 2) Failure path: /fail is posted for the claimed business too.
+  const failing = createWildcardServer({ storyboard, styleProfile, claimedBusinessId });
+  await new Promise((r) => failing.server.listen(0, '127.0.0.1', r));
+  try {
+    const res = await runOnce({
+      serverUrl: `http://127.0.0.1:${failing.server.address().port}`,
+      token: 'tok_runner_wild_123456',
+      businessId: '*',
+      heartbeatIntervalMs: 50,
+      renderFn: async () => {
+        throw new Error('render exploded');
+      },
+      logFn: () => {},
+    });
+    assert.equal(res.status, 'failed');
+    assert.equal(res.business_id, claimedBusinessId);
+    assert.equal(failing.failures.length, 1);
+    assert.equal(failing.failures[0].businessId, claimedBusinessId);
+    for (const hb of failing.heartbeats) assert.equal(hb.businessId, claimedBusinessId);
+  } finally {
+    failing.server.close();
+  }
+
+  // 3) An older server that omits business_id and a storyboard without one: refuse loudly instead of posting "*".
+  const { business_id: _omit, ...bareStoryboard } = storyboard;
+  const legacy = createWildcardServer({ storyboard: bareStoryboard, styleProfile, claimedBusinessId, includeBusinessId: false });
+  await new Promise((r) => legacy.server.listen(0, '127.0.0.1', r));
+  try {
+    await assert.rejects(
+      () => runOnce({
+        serverUrl: `http://127.0.0.1:${legacy.server.address().port}`,
+        token: 'tok_runner_wild_123456',
+        businessId: '*',
+        renderFn: stubRender,
+        logFn: () => {},
+      }),
+      /did not return a business_id/,
+    );
+    assert.equal(legacy.heartbeats.length, 0);
+    assert.equal(legacy.completions.length, 0);
+    assert.equal(legacy.failures.length, 0);
+  } finally {
+    legacy.server.close();
+  }
+
+  // 4) Backward compatibility: an explicit business ID is still what every call carries.
+  const explicit = createWildcardServer({ storyboard, styleProfile, claimedBusinessId: FOUR_BUSINESS_IDS[1], includeBusinessId: false });
+  await new Promise((r) => explicit.server.listen(0, '127.0.0.1', r));
+  try {
+    const res = await runOnce({
+      serverUrl: `http://127.0.0.1:${explicit.server.address().port}`,
+      token: 'tok_runner_wild_123456',
+      businessId: FOUR_BUSINESS_IDS[1],
+      heartbeatIntervalMs: 50,
+      renderFn: stubRender,
+      logFn: () => {},
+    });
+    assert.equal(res.status, 'completed');
+    assert.equal(explicit.claims[0].businessId, FOUR_BUSINESS_IDS[1]);
+    for (const hb of explicit.heartbeats) assert.equal(hb.businessId, FOUR_BUSINESS_IDS[1]);
+    assert.equal(explicit.completions[0].businessId, FOUR_BUSINESS_IDS[1]);
+  } finally {
+    explicit.server.close();
+  }
+});
+
+test('parseBusinessIds collapses any "*" entry to a single wildcard and runDaemonLoop polls only "*"', async () => {
+  assert.deepEqual(parseBusinessIds({ businessIds: '*' }), ['*']);
+  assert.deepEqual(parseBusinessIds({ businessIds: ` ${FOUR_BUSINESS_IDS[0]} , * , ${FOUR_BUSINESS_IDS[1]}` }), ['*']);
+  assert.deepEqual(parseBusinessIds({ businessIds: ' ', businessId: '*' }), ['*']);
+  // Explicit lists are untouched.
+  assert.deepEqual(parseBusinessIds({ businessIds: FOUR_BUSINESS_IDS.join(',') }), FOUR_BUSINESS_IDS);
+
+  const polled = [];
+  const sleeps = [];
+  const syncCalls = [];
+  const outcomes = [
+    { status: 'completed', job_id: 'vjob_a', business_id: FOUR_BUSINESS_IDS[2] },
+    { status: 'completed', job_id: 'vjob_b', business_id: FOUR_BUSINESS_IDS[0] },
+    { status: 'idle' },
+    { status: 'idle' },
+  ];
+  const savedSkip = process.env.ZARA_RUNNER_SKIP_VOICE_SYNC;
+  delete process.env.ZARA_RUNNER_SKIP_VOICE_SYNC;
+  try {
+    let idx = 0;
+    const res = await runDaemonLoop({
+      serverUrl: 'https://zarastudio.hasansharif.ca',
+      token: 'tok_wild_daemon',
+      businessIds: '*',
+      keyMode: 'local',
+      intervalMs: 1000,
+      maxIterations: 4,
+      memoryCheckFn: () => ({ ok: true }),
+      readSecretFn: () => 'el_key_wild_daemon',
+      syncVoicesFn: async ({ businessIds }) => {
+        syncCalls.push([...businessIds]);
+      },
+      logFn: () => {},
+      sleepFn: async (ms) => sleeps.push(ms),
+      runOnceFn: async ({ businessId }) => {
+        polled.push(businessId);
+        return outcomes[idx++];
+      },
+    });
+    assert.equal(res.iterations, 4);
+  } finally {
+    if (savedSkip === undefined) delete process.env.ZARA_RUNNER_SKIP_VOICE_SYNC;
+    else process.env.ZARA_RUNNER_SKIP_VOICE_SYNC = savedSkip;
+  }
+  // One target ("*"): completed jobs drain with no sleep, and a single idle poll is a full sweep.
+  assert.deepEqual(polled, ['*', '*', '*', '*']);
+  assert.deepEqual(sleeps, [1000]);
+  // Voice sync never posts "*": it waits for a claimed business, then syncs each newly seen one.
+  assert.deepEqual(syncCalls, [
+    [FOUR_BUSINESS_IDS[2]],
+    [FOUR_BUSINESS_IDS[2], FOUR_BUSINESS_IDS[0]],
+  ]);
+  assert.equal(syncCalls.flat().includes('*'), false);
+});
+
+test('daemon CLI with ZARA_RUNNER_BUSINESS_IDS="*" polls /runner/claim with businessId "*"', async () => {
+  const claimedBusinessIds = [];
+  let resolveEnoughClaims;
+  const enoughClaims = new Promise((resolve) => {
+    resolveEnoughClaims = resolve;
+  });
+
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const bodyText = Buffer.concat(chunks).toString('utf8');
+    if (req.method === 'POST' && req.url === '/runner/claim') {
+      const parsed = bodyText ? JSON.parse(bodyText) : {};
+      claimedBusinessIds.push(parsed.businessId);
+      if (claimedBusinessIds.length >= 3) resolveEnoughClaims();
+      res.writeHead(204).end();
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const serverUrl = `http://127.0.0.1:${server.address().port}`;
+  const secretToken = 'tok_local_wildcard_test';
+
+  let child;
+  try {
+    child = spawn(
+      process.execPath,
+      [join(REPO_ROOT, 'runner/daemon.mjs'), '--server', serverUrl, '--interval-ms', '50'],
+      {
+        env: {
+          ...process.env,
+          ZARA_RUNNER_TOKEN: secretToken,
+          ZARA_RUNNER_BUSINESS_IDS: '*',
+          ZARA_RUNNER_BUSINESS_ID: 'legacy-single-id-should-be-ignored',
+          ZARA_RUNNER_SKIP_VOICE_SYNC: '1',
+          ZARA_RUNNER_MIN_FREE_PCT: '0',
+          ZARA_RUNNER_MAX_SWAP_MB: '999999',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => {
+      stdout += d.toString('utf8');
+    });
+    child.stderr.on('data', (d) => {
+      stderr += d.toString('utf8');
+    });
+
+    await Promise.race([
+      enoughClaims,
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`Timed out waiting for 3 wildcard claims. stderr=${stderr}`)), 5000)),
+    ]);
+
+    child.kill('SIGTERM');
+    const exitCode = await Promise.race([
+      new Promise((resolve) => child.once('exit', (code) => resolve(code))),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out waiting for daemon exit')), 3000)),
+    ]);
+
+    assert.equal(exitCode, 0);
+    assert.deepEqual(claimedBusinessIds.slice(0, 3), ['*', '*', '*']);
+    assert.ok(stdout.includes('(all businesses in the workspace)'));
+    assert.equal(stdout.includes('round-robin'), false);
+    assert.ok(stdout.includes('[zara-daemon] Stopped cleanly.'));
+    assert.equal(stdout.includes(secretToken), false);
+    assert.equal(stderr.includes(secretToken), false);
+  } finally {
+    if (child && child.exitCode === null) {
+      child.kill('SIGKILL');
+    }
+    server.close();
+  }
+});
