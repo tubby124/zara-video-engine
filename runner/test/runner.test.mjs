@@ -8,6 +8,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   applyDownloadedMediaToStoryboard,
+  assertAvatarMediaReady,
   downloadClaimMedia,
   runOnce,
   syncVoicesToServer,
@@ -908,4 +909,165 @@ test('syncVoicesToServer fetches ElevenLabs v2 voices (with v1 fallback) and pos
   } finally {
     server.close();
   }
+});
+
+function createAvatarClaimServer({ storyboard, styleProfile, media = [], mediaBytes = Buffer.from('fake-heygen-avatar-mp4-bytes') }) {
+  const failures = [];
+  const completions = [];
+  const heartbeats = [];
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const chunks = [];
+    for await (const ch of req) chunks.push(ch);
+    const rawBody = Buffer.concat(chunks);
+    const base = `http://127.0.0.1:${server.address().port}`;
+    if (req.method === 'POST' && url.pathname === '/runner/claim') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        job_id: 'vjob_avatar_01',
+        storyboard,
+        style_profile: styleProfile,
+        media: media.map((m) => ({ ...m, url: `${base}${m.path}` })),
+        video_upload_url: `${base}/upload/video/upl_v`,
+        cover_upload_url: `${base}/upload/cover/upl_c`,
+        contact_sheet_upload_url: `${base}/upload/sheet/upl_s`,
+      }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/media/')) {
+      res.writeHead(200, { 'content-type': 'video/mp4' });
+      res.end(mediaBytes);
+      return;
+    }
+    if (req.method === 'PUT') {
+      res.writeHead(200, { 'content-type': 'application/json', 'x-upload-id': url.pathname.split('/').pop() });
+      res.end('{}');
+      return;
+    }
+    if (/\/heartbeat$/.test(url.pathname)) heartbeats.push(JSON.parse(rawBody.toString('utf8')));
+    if (/\/complete$/.test(url.pathname)) completions.push(JSON.parse(rawBody.toString('utf8')));
+    if (/\/fail$/.test(url.pathname)) failures.push(JSON.parse(rawBody.toString('utf8')));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  return { server, failures, completions, heartbeats, mediaBytes };
+}
+
+test('runner hydrates claim.media avatar role into avatar_video_path and hands the avatar storyboard to the renderer', async () => {
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-elevenlabs-v3.json'), 'utf8'));
+  const styleProfile = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/realtor-trust.json'), 'utf8'));
+  const storyboard = {
+    ...base,
+    mode: 'avatar',
+    voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+    audio: undefined,
+    character: { name: 'Hasan', provider: 'heygen', heygen_avatar_id: 'av_twin', likeness_confirmed: true },
+    scenes: [
+      { ...base.scenes[0], media: { kind: 'avatar', layout: 'full' } },
+      { ...base.scenes[1], media: { kind: 'still', layout: 'pip' } },
+    ],
+  };
+  delete storyboard.audio;
+  assert.deepEqual(validateStoryboardContract(storyboard), []);
+  const mediaBytes = Buffer.from('heygen-twin-master-bytes-0001');
+  const sha = createHash('sha256').update(mediaBytes).digest('hex');
+  const mock = createAvatarClaimServer({
+    storyboard,
+    styleProfile,
+    mediaBytes,
+    media: [
+      { asset_id: 'ast_avatar_master', path: '/media/avatar.mp4', scene_n: 0, role: 'avatar', sha256: `sha256:${sha}` },
+      { asset_id: 'ast_broll_still', path: '/media/broll.jpg', scene_n: 2, role: 'still' },
+    ],
+  });
+  await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+
+  let seen = null;
+  let avatarBytesAtRender = null;
+  const logs = [];
+  try {
+    const res = await runOnce({
+      serverUrl: `http://127.0.0.1:${mock.server.address().port}`,
+      token: 'tok_avatar_runner_123456',
+      heartbeatIntervalMs: 50,
+      readSecretFn: () => null,
+      renderFn: (args) => {
+        seen = args.storyboard;
+        avatarBytesAtRender = readFileSync(args.storyboard.avatar_video_path);
+        return stubRender(args);
+      },
+      logFn: (m) => logs.push(m),
+    });
+    assert.equal(res.status, 'completed');
+    assert.equal(seen.mode, 'avatar');
+    assert.ok(seen.avatar_video_path.endsWith('s0-avatar-ast_avatar_master.mp4'));
+    assert.equal(avatarBytesAtRender.equals(mediaBytes), true);
+    assert.equal(seen.scenes[0].video_clip, undefined);
+    assert.ok(seen.scenes[1].background_image.endsWith('s2-still-ast_broll_still.mp4'));
+    assert.equal(storyboard.avatar_video_path, undefined, 'original claim storyboard must not be mutated');
+    assert.ok(logs.some((l) => /Avatar A-roll job vjob_avatar_01: provider=heygen, avatar scenes=2, B-roll scenes=0/.test(l)));
+    assert.equal(mock.completions.length, 1);
+    assert.equal(mock.failures.length, 0);
+  } finally {
+    mock.server.close();
+  }
+});
+
+test('runner fails heygen avatar jobs with AVATAR_MEDIA_MISSING before voicing or rendering when the master clip is absent', async () => {
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-elevenlabs-v3.json'), 'utf8'));
+  const styleProfile = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/realtor-trust.json'), 'utf8'));
+  const storyboard = {
+    ...base,
+    mode: 'avatar',
+    character: { name: 'Hasan', provider: 'heygen', heygen_avatar_id: 'av_twin', likeness_confirmed: true },
+  };
+  const mock = createAvatarClaimServer({ storyboard, styleProfile, media: [] });
+  await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+  let renderCalled = false;
+  let keychainCalled = false;
+  try {
+    const res = await runOnce({
+      serverUrl: `http://127.0.0.1:${mock.server.address().port}`,
+      token: 'tok_avatar_runner_fail_123',
+      heartbeatIntervalMs: 50,
+      readSecretFn: () => {
+        keychainCalled = true;
+        return 'xi-should-not-be-read';
+      },
+      renderFn: (args) => {
+        renderCalled = true;
+        return stubRender(args);
+      },
+      logFn: () => {},
+    });
+    assert.equal(res.status, 'failed');
+    assert.equal(res.code, 'AVATAR_MEDIA_MISSING');
+    assert.equal(renderCalled, false);
+    assert.equal(keychainCalled, false);
+    assert.equal(mock.failures.length, 1);
+    assert.equal(mock.failures[0].code, 'AVATAR_MEDIA_MISSING');
+    assert.ok(/HeyGen avatar MP4/.test(mock.failures[0].message));
+    assert.equal(mock.heartbeats.some((h) => h.state === 'voicing'), false);
+  } finally {
+    mock.server.close();
+  }
+
+  // Pure helper coverage: fal provider accepts an avatar-scene video_clip; non-avatar modes are untouched.
+  assert.deepEqual(assertAvatarMediaReady({ ...base, mode: 'story' }), { required: false, provider: null, avatarScenes: 0 });
+  const falReady = assertAvatarMediaReady({
+    ...base,
+    mode: 'avatar',
+    character: { name: 'Hasan', provider: 'fal', ref_asset_ids: ['ast_1'] },
+    scenes: [{ ...base.scenes[0], media: { kind: 'avatar', layout: 'full' }, video_clip: '/tmp/base-avatar.mp4' }],
+  });
+  assert.equal(falReady.required, true);
+  assert.equal(falReady.provider, 'fal');
+  assert.equal(falReady.avatarScenes, 1);
+  assert.throws(
+    () => assertAvatarMediaReady({ ...base, mode: 'avatar', character: { name: 'Hasan', provider: 'fal', ref_asset_ids: ['ast_1'] } }),
+    (err) => err?.code === 'AVATAR_MEDIA_MISSING' && /fal lipsync/.test(err.message),
+  );
+  const masterOnly = assertAvatarMediaReady({ ...base, mode: 'avatar', avatar_video_path: '/tmp/master.mp4' });
+  assert.equal(masterOnly.required, true);
+  assert.equal(masterOnly.provider, null);
 });

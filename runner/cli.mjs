@@ -12,6 +12,7 @@ import { hostname, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { validateStoryboardContract, validateStyleProfileContract } from '../engine/bin/contract-check.mjs';
 import { renderStoryboard } from '../engine/bin/render-scene.mjs';
+import { planAvatarSegments } from '../engine/bin/avatar.mjs';
 import { readKeychainSecret, scrubSecrets } from './scrub.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -181,6 +182,31 @@ export function applyDownloadedMediaToStoryboard(storyboard, downloaded = []) {
     }
   }
   return copy;
+}
+
+/*
+ * Avatar jobs need their A-roll source before any voice/render spend:
+ *   heygen -> claim.media must deliver scene_n=0 role="avatar" (hydrated to avatar_video_path)
+ *   fal    -> avatar_video_path or a video_clip on an avatar scene to lip-sync over
+ * Throws AVATAR_MEDIA_MISSING so the server gets a precise fail code instead of a generic render error.
+ */
+export function assertAvatarMediaReady(storyboard) {
+  if (storyboard?.mode !== 'avatar') return { required: false, provider: null, avatarScenes: 0 };
+  const plan = planAvatarSegments(storyboard);
+  const provider = plan.provider || null;
+  const hasMaster = typeof storyboard.avatar_video_path === 'string' && storyboard.avatar_video_path.length > 0;
+  const avatarSceneNums = new Set(plan.avatarScenes.map((s) => s.scene_n));
+  const hasSceneClip = (storyboard.scenes || []).some((s) => avatarSceneNums.has(s.n) && typeof s.video_clip === 'string' && s.video_clip);
+  const ready = provider === 'fal' ? hasMaster || hasSceneClip : hasMaster;
+  if (!ready) {
+    const hint = provider === 'heygen'
+      ? 'HeyGen avatar MP4 (claim.media scene_n=0, role="avatar") was not delivered'
+      : provider === 'fal'
+        ? 'no base avatar clip for fal lipsync (avatar_video_path or avatar-scene video_clip)'
+        : 'avatar_video_path was not delivered';
+    throw Object.assign(new Error(`AVATAR_MEDIA_MISSING: ${hint}`), { code: 'AVATAR_MEDIA_MISSING' });
+  }
+  return { required: true, provider, avatarScenes: plan.avatarScenes.length, brollScenes: plan.brollScenes.length };
 }
 
 export async function syncVoicesToServer({
@@ -419,6 +445,11 @@ export async function runOnce({
       fetchFn,
     });
     const effectiveStoryboard = applyDownloadedMediaToStoryboard(baseStoryboard, downloadedMedia);
+
+    const avatarPlan = assertAvatarMediaReady(effectiveStoryboard);
+    if (avatarPlan.required) {
+      logFn(`[zara-runner] Avatar A-roll job ${job_id}: provider=${avatarPlan.provider || 'master-clip'}, avatar scenes=${avatarPlan.avatarScenes}, B-roll scenes=${avatarPlan.brollScenes}`);
+    }
 
     const needsElevenLabs =
       effectiveStoryboard.voice?.provider === 'elevenlabs' ||

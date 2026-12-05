@@ -57,12 +57,25 @@ export function planAvatarSegments(storyboard) {
   };
 }
 
+/*
+ * LatentSync base clip size: 720 on the short side, matching the storyboard aspect
+ * (9:16 -> 720x1280, 16:9 -> 1280x720, 1:1 -> 720x720, 4:5 -> 720x900).
+ */
+export function resolveLipsyncFrameSize(dims) {
+  const width = Number(dims?.width) || 1080;
+  const height = Number(dims?.height) || 1920;
+  const scale = 720 / Math.min(width, height);
+  const even = (v) => Math.max(2, Math.round((v * scale) / 2) * 2);
+  return { width: even(width), height: even(height) };
+}
+
 export async function assembleAvatarAroll({
   storyboard,
   preparedScenes = [],
   workDir,
   ffmpegBin = process.env.FFMPEG_PATH || 'ffmpeg',
   lipsyncFn = lipsyncWithFal,
+  dims = null,
 } = {}) {
   const plan = planAvatarSegments(storyboard);
   if (!plan.enabled || plan.avatarScenes.length === 0) {
@@ -124,11 +137,12 @@ export async function assembleAvatarAroll({
   ], 'Concatenate avatar audio');
 
   const totalDur = items.reduce((sum, it) => sum + (Number(it.dur) || 0), 0);
+  const frame = resolveLipsyncFrameSize(dims);
   const srcPath = join(avatarDir, 'avatar-src.mp4');
   runFfmpeg(ffmpegBin, [
     '-y', '-stream_loop', '-1', '-i', baseClip,
     '-t', Math.max(1, totalDur).toFixed(2),
-    '-vf', 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1,fps=25,format=yuv420p',
+    '-vf', `scale=${frame.width}:${frame.height}:force_original_aspect_ratio=increase,crop=${frame.width}:${frame.height},setsar=1,fps=25,format=yuv420p`,
     '-an', '-c:v', 'libx264', '-preset', 'fast', '-crf', '18',
     srcPath,
   ], 'Prepare avatar base video');

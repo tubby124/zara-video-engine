@@ -11,10 +11,235 @@ import { detectCapabilities } from './capabilities.mjs';
 import { resolveThemeVisualMeta } from './contract-check.mjs';
 import { lipsyncWithFal } from './lipsync-fal.mjs';
 import { generateCinematicAudio } from './cinematic-audio.mjs';
+import { assembleAvatarAroll } from './avatar.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = resolve(__dirname, '..');
 const THEMES_ROOT = join(ENGINE_ROOT, 'library', 'themes');
+
+/*
+ * Output canvas per storyboard.aspect. All layout math (safe zones, PiP bubble,
+ * split halves, Ken Burns, Chrome viewport) derives from these dimensions.
+ */
+export const ASPECT_DIMENSIONS = Object.freeze({
+  '9:16': { width: 1080, height: 1920 },
+  '16:9': { width: 1920, height: 1080 },
+  '1:1': { width: 1080, height: 1080 },
+  '4:5': { width: 1080, height: 1350 },
+});
+
+export function resolveAspectDimensions(aspectOrStoryboard) {
+  const aspect = typeof aspectOrStoryboard === 'string' ? aspectOrStoryboard : aspectOrStoryboard?.aspect;
+  const known = Object.prototype.hasOwnProperty.call(ASPECT_DIMENSIONS, aspect) ? aspect : '9:16';
+  const { width, height } = ASPECT_DIMENSIONS[known];
+  return { aspect: known, width, height };
+}
+
+/* Style-profile safe zones are authored on a 1080x1920 canvas; scale them to the active aspect. */
+function scaleSafeZones(safe, dims) {
+  const sx = dims.width / 1080;
+  const sy = dims.height / 1920;
+  return {
+    ...safe,
+    top_px: Math.round((Number(safe?.top_px) || 180) * sy),
+    bottom_px: Math.round((Number(safe?.bottom_px) || 320) * sy),
+    left_px: Math.round((Number(safe?.left_px) || 72) * sx),
+    right_px: Math.round((Number(safe?.right_px) || 72) * sx),
+  };
+}
+
+/* Circular PiP bubble: 320px on the 1080 short side, 44px from the right edge, 430/1920 down the frame. */
+export function resolvePipGeometry(dims) {
+  const d = dims || ASPECT_DIMENSIONS['9:16'];
+  return {
+    size: 320,
+    right: 44,
+    top: Math.round((d.height * 430) / 1920),
+  };
+}
+
+const CAPTION_POSITIONS = ['top', 'center', 'bottom'];
+
+export function resolveCaptionPosition(storyboard, styleProfile) {
+  const raw = storyboard?.captionPosition ?? storyboard?.caption_position ?? styleProfile?.captions?.position;
+  const val = String(raw || '').toLowerCase();
+  return CAPTION_POSITIONS.includes(val) ? val : 'bottom';
+}
+
+export function resolveHighlightColor(storyboard, styleProfile) {
+  const raw = storyboard?.highlightColor ?? storyboard?.highlight_color;
+  if (typeof raw === 'string' && /^#[0-9A-Fa-f]{6}$/.test(raw.trim())) {
+    return { color: raw.trim(), explicit: true };
+  }
+  // Preset captions.highlight_color is schema-required; accent is the only other styleProfile-sourced fallback.
+  return { color: styleProfile?.captions?.highlight_color || styleProfile?.colors?.accent, explicit: false };
+}
+
+/*
+ * Scene transitions: storyboard.transition (none|fade|crossfade|slide|zoom) maps onto ffmpeg xfade.
+ * Single-scene videos and unknown values fall back to a plain concat.
+ */
+const XFADE_BY_TRANSITION = Object.freeze({
+  fade: 'fade',
+  crossfade: 'dissolve',
+  slide: 'slideleft',
+  zoom: 'zoomin',
+});
+const TRANSITION_KINDS = ['none', ...Object.keys(XFADE_BY_TRANSITION)];
+
+export function resolveTransition(storyboard) {
+  const raw = String(storyboard?.transition ?? 'none').toLowerCase();
+  const kind = TRANSITION_KINDS.includes(raw) ? raw : 'none';
+  const rawDur = Number(storyboard?.transition_seconds ?? storyboard?.transitionSeconds);
+  const durationS = Number.isFinite(rawDur) && rawDur > 0 ? Math.min(1.5, rawDur) : 0.35;
+  return { kind, xfade: XFADE_BY_TRANSITION[kind] || null, durationS };
+}
+
+export function buildTransitionFilterComplex({ transition = 'none', segmentDurations = [], transitionS = 0.35 }) {
+  const xfade = XFADE_BY_TRANSITION[transition];
+  const durations = segmentDurations.map((d) => Number(d) || 0);
+  if (!xfade || durations.length < 2 || durations.some((d) => d <= 0)) return null;
+  const minDur = Math.min(...durations);
+  // Each xfade needs both neighbours to outlast the blend; never eat more than ~40% of the shortest scene.
+  const td = Number(Math.max(0.1, Math.min(transitionS, minDur * 0.4)).toFixed(3));
+  if (minDur <= 0.3) return null;
+
+  const videoParts = [];
+  const audioParts = [];
+  let offset = 0;
+  let vIn = '[0:v]';
+  let aIn = '[0:a]';
+  const n = durations.length;
+  for (let i = 1; i < n; i++) {
+    offset += durations[i - 1] - td;
+    const last = i === n - 1;
+    const vOut = last ? '[vout]' : `[vx${i}]`;
+    const aOut = last ? '[aout]' : `[ax${i}]`;
+    videoParts.push(`${vIn}[${i}:v]xfade=transition=${xfade}:duration=${td.toFixed(3)}:offset=${offset.toFixed(3)}${vOut}`);
+    audioParts.push(`${aIn}[${i}:a]acrossfade=d=${td.toFixed(3)}:c1=tri:c2=tri${aOut}`);
+    vIn = vOut;
+    aIn = aOut;
+  }
+  const totalDurationS = Number((durations.reduce((s, d) => s + d, 0) - (n - 1) * td).toFixed(3));
+  return {
+    xfade,
+    transitionS: td,
+    totalDurationS,
+    filterComplex: [...videoParts, ...audioParts].join(';'),
+    videoLabel: '[vout]',
+    audioLabel: '[aout]',
+  };
+}
+
+/*
+ * Silence trimming (footage / Combine Clips): detect dead air in the scene voiceover with
+ * silencedetect, cut it with aselect, and remap word timings so captions stay in sync.
+ */
+export function resolveTrimSilence(storyboard) {
+  const flag = storyboard?.trimSilence === true || storyboard?.trim_silence === true;
+  return flag && storyboard?.mode === 'footage';
+}
+
+export function parseSilenceDetect(stderr) {
+  const silences = [];
+  let open = null;
+  for (const line of String(stderr || '').split(/\r?\n/)) {
+    const s = /silence_start:\s*(-?[0-9.]+)/.exec(line);
+    if (s) {
+      open = Math.max(0, Number(s[1]));
+      continue;
+    }
+    const e = /silence_end:\s*(-?[0-9.]+)/.exec(line);
+    if (e && open !== null) {
+      silences.push({ start: open, end: Number(e[1]) });
+      open = null;
+    }
+  }
+  return { silences, openStart: open };
+}
+
+export function planSilenceTrim({ silences = [], durationS, minGapS = 0.45, keepPadS = 0.12 }) {
+  const dur = Number(durationS) || 0;
+  const removed = [];
+  const sorted = [...silences]
+    .map((s) => ({ start: Math.max(0, Number(s.start) || 0), end: Math.min(dur, Number(s.end ?? dur)) }))
+    .filter((s) => s.end > s.start)
+    .sort((a, b) => a.start - b.start);
+  for (const sil of sorted) {
+    const isLead = sil.start <= 0.001;
+    const isTail = sil.end >= dur - 0.001;
+    if (isLead && isTail) continue; // whole clip silent: nothing to trim safely
+    let rs;
+    let re;
+    if (isLead) {
+      rs = 0;
+      re = sil.end - keepPadS;
+    } else if (isTail) {
+      rs = sil.start + keepPadS;
+      re = dur;
+    } else {
+      if (sil.end - sil.start < minGapS) continue;
+      rs = sil.start + keepPadS;
+      re = sil.end - keepPadS;
+    }
+    if (re - rs >= 0.05) removed.push({ start: Number(rs.toFixed(3)), end: Number(re.toFixed(3)) });
+  }
+  const keep = [];
+  let cursor = 0;
+  for (const r of removed) {
+    if (r.start - cursor > 0.001) keep.push({ start: cursor, end: r.start });
+    cursor = r.end;
+  }
+  if (dur - cursor > 0.001) keep.push({ start: cursor, end: dur });
+  const removedS = Number(removed.reduce((s, r) => s + (r.end - r.start), 0).toFixed(3));
+  const mapTime = (t) => {
+    const x = Math.max(0, Math.min(dur, Number(t) || 0));
+    let shift = 0;
+    for (const r of removed) {
+      if (x >= r.end) shift += r.end - r.start;
+      else if (x > r.start) shift += x - r.start;
+      else break;
+    }
+    return Number((x - shift).toFixed(3));
+  };
+  return { removed, keep, removedS, trimmedDurationS: Number((dur - removedS).toFixed(3)), mapTime };
+}
+
+export function buildSilenceTrimFilter(keep, padS = 0.15) {
+  const expr = keep.map((k) => `between(t,${k.start.toFixed(3)},${k.end.toFixed(3)})`).join('+');
+  return `aselect='${expr}',asetpts=N/SR/TB,apad=pad_dur=${padS.toFixed(2)}`;
+}
+
+function trimSilenceWav({ ffmpegBin, ffprobeBin, wavPath, words = [], thresholdDb = -40, minSilenceS = 0.25 }) {
+  const durationS = probeDuration(ffprobeBin, wavPath);
+  if (durationS <= 0.4) return { applied: false, duration: durationS, words, removedS: 0 };
+  const detect = spawnSync(ffmpegBin, [
+    '-hide_banner', '-i', wavPath,
+    '-af', `silencedetect=noise=${thresholdDb}dB:d=${minSilenceS}`,
+    '-f', 'null', '-',
+  ], { encoding: 'utf8' });
+  const { silences, openStart } = parseSilenceDetect(detect.stderr);
+  if (openStart !== null) silences.push({ start: openStart, end: durationS });
+  const plan = planSilenceTrim({ silences, durationS });
+  if (plan.removed.length === 0 || plan.trimmedDurationS < 0.3) {
+    return { applied: false, duration: durationS, words, removedS: 0 };
+  }
+  const tmpPath = wavPath.replace(/\.wav$/, '.trim.wav');
+  runOrThrow(ffmpegBin, [
+    '-y', '-i', wavPath,
+    '-af', buildSilenceTrimFilter(plan.keep),
+    '-ar', '48000', '-ac', '2',
+    tmpPath,
+  ], `Trim silence ${wavPath}`);
+  renameSync(tmpPath, wavPath);
+  const newDur = probeDuration(ffprobeBin, wavPath);
+  const mappedWords = words.map((w) => {
+    const start = plan.mapTime(w.start);
+    const end = Math.max(start + 0.05, plan.mapTime(w.end));
+    return { text: w.text, start, end };
+  });
+  return { applied: true, duration: Math.max(newDur, plan.trimmedDurationS), words: mappedWords, removedS: plan.removedS };
+}
 
 const FONT_FILE_CANDIDATES = {
   'Archivo Black': ['gta6/fonts/files/Anton-Regular.ttf', 'comic/fonts/files/Anton-Regular.ttf'],
@@ -276,6 +501,11 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
   const safeBg = bgPath
     ? `linear-gradient(160deg, ${hexToRgba(c.paper, 0.62)}, ${hexToRgba(c.paper, 0.80)})`
     : cardCss.bg;
+  const dims = resolveAspectDimensions(storyboard);
+  const safe = scaleSafeZones(styleProfile.safe_zones, dims);
+  // center_4x5 safe zone: tallest 4:5 box that fits the canvas, vertically centered (285/1350 on 9:16).
+  const safeH = Math.min(dims.height, Math.round(dims.width * 1.25));
+  const safeTop = Math.round((dims.height - safeH) / 2);
 
   return `<!doctype html>
 <html>
@@ -285,8 +515,8 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
   ${fontFaceCss}
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    width: 1080px;
-    height: 1920px;
+    width: ${dims.width}px;
+    height: ${dims.height}px;
     overflow: hidden;
     position: relative;
     background: ${outerBg};
@@ -296,8 +526,8 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
   .bg-art {
     position: absolute;
     inset: 0;
-    width: 1080px;
-    height: 1920px;
+    width: ${dims.width}px;
+    height: ${dims.height}px;
     object-fit: cover;
   }
   .bg-scrim {
@@ -307,10 +537,10 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
   }
   .safe-4x5 {
     position: absolute;
-    left: ${styleProfile.safe_zones.left_px}px;
-    right: ${styleProfile.safe_zones.right_px}px;
-    top: 285px;
-    height: 1350px;
+    left: ${safe.left_px}px;
+    right: ${safe.right_px}px;
+    top: ${safeTop}px;
+    height: ${safeH}px;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -375,11 +605,30 @@ export function buildCoverHtml({ storyboard, styleProfile }) {
 </html>`;
 }
 
-export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile }) {
+/*
+ * variant: 'card' (legacy full card: HUD + headline + static caption box, used as split secondary)
+ *          'backdrop' (faceless base layer: headline + motion card only; HUD and animated word-pop
+ *          captions are composited on top by the caption overlay timeline).
+ */
+export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile, variant = 'card' }) {
   const c = styleProfile.colors;
   const f = styleProfile.fonts;
   const cap = styleProfile.captions;
-  const safe = styleProfile.safe_zones;
+  const dims = resolveAspectDimensions(storyboard);
+  const safe = scaleSafeZones(styleProfile.safe_zones, dims);
+  const isBackdrop = variant === 'backdrop';
+  const highlight = resolveHighlightColor(storyboard, styleProfile).color;
+  const captionPosition = resolveCaptionPosition(storyboard, styleProfile);
+  const sy = dims.height / 1920;
+  // Backdrop: keep the headline card clear of wherever the animated captions will land.
+  const stageJustify = !isBackdrop
+    ? 'space-between'
+    : captionPosition === 'center'
+      ? 'flex-start'
+      : captionPosition === 'top'
+        ? 'flex-end'
+        : 'center';
+  const heroOffsetCss = isBackdrop && captionPosition === 'center' ? `margin-top: ${Math.round(40 * sy)}px;` : '';
   const progressPct = Math.round((scene.n / totalScenes) * 100);
   const textColor = pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]);
   const badgeTextColor = pickHighContrast(c.accent, [c.ink, c.accent3, c.paper, cap.color]);
@@ -401,8 +650,8 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
   ${fontFaceCss}
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    width: 1080px;
-    height: 1920px;
+    width: ${dims.width}px;
+    height: ${dims.height}px;
     overflow: hidden;
     background: ${outerBg};
     color: ${textColor};
@@ -420,7 +669,7 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     padding: ${safe.top_px}px ${safe.right_px}px ${safe.bottom_px}px ${safe.left_px}px;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    justify-content: ${stageJustify};
   }
   .top-bar {
     display: flex;
@@ -459,19 +708,8 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
     padding: 56px 48px;
     box-shadow: ${cardCss.shadow};
     ${cardCss.extra}
+    ${heroOffsetCss}
     text-align: center;
-  }
-  .visual-tag {
-    display: inline-block;
-    margin-bottom: 24px;
-    padding: 8px 22px;
-    border-radius: 10px;
-    background: ${c.accent};
-    color: ${badgeTextColor};
-    font-family: "${f.display}", system-ui, sans-serif;
-    font-size: 24px;
-    font-weight: 800;
-    text-transform: uppercase;
   }
   .on-screen {
     font-family: "${f.display}", system-ui, sans-serif;
@@ -482,7 +720,7 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
   }
   .caption-box {
     background: ${bgCaption};
-    border-left: 8px solid ${cap.highlight_color};
+    border-left: 8px solid ${highlight};
     border-radius: 20px;
     padding: 28px 34px;
   }
@@ -535,42 +773,67 @@ export function buildSceneHtml({ scene, totalScenes, storyboard, styleProfile })
 <body>
   <div class="glow"></div>
   <div class="stage">
-    <div class="top-bar">
+    ${isBackdrop ? '' : `<div class="top-bar">
       ${storyboard?.hud_mode === 'cinematic'
         ? (scene.source_badge ? `<span class="pill">${escapeHtml(scene.source_badge)}</span>` : '')
         : `<span class="pill">SCENE ${scene.n} / ${totalScenes}</span>`}
       <div class="progress-track"><div class="progress-fill"></div></div>
       ${storyboard?.watermark ? `<span class="watermark-tag">${escapeHtml(storyboard.watermark)}</span>` : ''}
-    </div>
+    </div>`}
     <div class="hero-card">
-      <div class="visual-tag">${escapeHtml(scene.visual.replace(/_/g, ' '))}</div>
       <div class="on-screen">${escapeHtml(scene.on_screen_text || storyboard.cover.title)}</div>
       ${scene.motion_card ? `<div class="motion-card">
         <div class="motion-card-title">${escapeHtml(scene.motion_card.title || scene.motion_card.type || 'TELEMETRY')}</div>
         ${(scene.motion_card.items || []).map((it) => `<div class="motion-card-row"><span>${it.checked === true ? '✓ ' : it.checked === false ? '✕ ' : ''}${escapeHtml(it.label || '')}</span><span class="motion-card-val">${escapeHtml(it.value || '')}</span></div>`).join('')}
       </div>` : ''}
     </div>
-    <div class="caption-box">
+    ${isBackdrop ? '' : `<div class="caption-box">
       <div class="caption-text">${escapeHtml(scene.script)}</div>
-    </div>
+    </div>`}
   </div>
 </body>
 </html>`;
 }
 
-export function buildCaptionOverlayHtml({ scene, totalScenes, storyboard = {}, styleProfile, chunkWords = [], activeWordIndex = -1, hasPip = false }) {
+export function buildCaptionOverlayHtml({
+  scene,
+  totalScenes,
+  storyboard = {},
+  styleProfile,
+  chunkWords = [],
+  activeWordIndex = -1,
+  hasPip = false,
+  showHeadline = true,
+}) {
   const c = styleProfile.colors;
   const f = styleProfile.fonts;
   const cap = styleProfile.captions;
-  const safe = styleProfile.safe_zones;
+  const dims = resolveAspectDimensions(storyboard);
+  const sy = dims.height / 1920;
+  const safe = scaleSafeZones(styleProfile.safe_zones, dims);
+  const pip = resolvePipGeometry(dims);
+  const captionPosition = resolveCaptionPosition(storyboard, styleProfile);
+  const highlight = resolveHighlightColor(storyboard, styleProfile);
   const progressPct = Math.round((scene.n / totalScenes) * 100);
   const textColor = pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]);
   const badgeTextColor = pickHighContrast(c.accent, [c.ink, c.accent3, c.paper, cap.color]);
   const outlineColor = pickHighContrast(cap.color, [c.ink, c.paper]);
-  const activeTextColor = pickHighContrast(c.paper, [cap.highlight_color, c.accent, cap.color]);
+  // An explicit storyboard highlightColor is honored verbatim; otherwise pick the most legible preset color.
+  const activeTextColor = highlight.explicit
+    ? highlight.color
+    : pickHighContrast(c.paper, [highlight.color, c.accent, cap.color]);
+  const activeBgColor = highlight.explicit
+    ? hexToRgba(pickHighContrast(highlight.color, [c.ink, c.paper]), 0.88)
+    : hexToRgba(c.paper, 0.88);
+  const activeBorderColor = highlight.explicit ? highlight.color : c.accent;
+  const captionStageCss = captionPosition === 'top'
+    ? `top: ${safe.top_px + Math.round(200 * sy)}px;`
+    : captionPosition === 'center'
+      ? 'top: 50%; transform: translateY(-50%);'
+      : `bottom: ${safe.bottom_px + Math.round(60 * sy)}px;`;
   const visualMeta = resolveThemeVisualMeta(styleProfile.style_id, styleProfile.theme);
   const fontFaceCss = buildCombinedFontCss(visualMeta?.theme || styleProfile.theme, styleProfile);
-  const headline = (scene.on_screen_text || '').trim();
+  const headline = showHeadline ? (scene.on_screen_text || '').trim() : '';
 
   const wordsHtml = chunkWords.map((w, idx) => {
     const isActive = idx === activeWordIndex;
@@ -585,8 +848,8 @@ export function buildCaptionOverlayHtml({ scene, totalScenes, storyboard = {}, s
   ${fontFaceCss}
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    width: 1080px;
-    height: 1920px;
+    width: ${dims.width}px;
+    height: ${dims.height}px;
     overflow: hidden;
     background: transparent;
     font-family: "${f.text}", system-ui, sans-serif;
@@ -596,7 +859,7 @@ export function buildCaptionOverlayHtml({ scene, totalScenes, storyboard = {}, s
     left: 0;
     right: 0;
     top: 0;
-    height: ${safe.top_px + 220}px;
+    height: ${safe.top_px + Math.round(220 * sy)}px;
     background: linear-gradient(to bottom, ${hexToRgba(c.paper, 0.82)} 0%, ${hexToRgba(c.paper, 0.38)} 60%, transparent 100%);
   }
   .bottom-scrim {
@@ -604,7 +867,7 @@ export function buildCaptionOverlayHtml({ scene, totalScenes, storyboard = {}, s
     left: 0;
     right: 0;
     bottom: 0;
-    height: ${safe.bottom_px + 420}px;
+    height: ${safe.bottom_px + Math.round(420 * sy)}px;
     background: linear-gradient(to top, ${hexToRgba(c.paper, 0.88)} 0%, ${hexToRgba(c.paper, 0.52)} 58%, transparent 100%);
   }
   .top-hud {
@@ -668,7 +931,7 @@ export function buildCaptionOverlayHtml({ scene, totalScenes, storyboard = {}, s
     position: absolute;
     left: ${safe.left_px}px;
     right: ${safe.right_px}px;
-    bottom: ${safe.bottom_px + 60}px;
+    ${captionStageCss}
     display: flex;
     justify-content: center;
     align-items: center;
@@ -701,17 +964,17 @@ export function buildCaptionOverlayHtml({ scene, totalScenes, storyboard = {}, s
   }
   .word.active {
     color: ${activeTextColor};
-    background: ${hexToRgba(c.paper, 0.88)};
-    border: 3px solid ${c.accent};
+    background: ${activeBgColor};
+    border: 3px solid ${activeBorderColor};
     transform: scale(1.1);
     box-shadow: 0 10px 28px ${hexToRgba(outlineColor, 0.7)};
   }
   .pip-ring {
     position: absolute;
-    right: 44px;
-    top: 430px;
-    width: 320px;
-    height: 320px;
+    right: ${pip.right}px;
+    top: ${pip.top}px;
+    width: ${pip.size}px;
+    height: ${pip.size}px;
     border-radius: 50%;
     border: 8px solid ${c.accent};
     box-shadow: 0 12px 32px ${hexToRgba(outlineColor, 0.75)};
@@ -798,26 +1061,26 @@ export function buildCaptionOverlayHtml({ scene, totalScenes, storyboard = {}, s
       ${(scene.motion_card.items || []).map((it) => `<div class="hud-motion-row"><span>${it.checked === true ? '✓ ' : it.checked === false ? '✕ ' : ''}${escapeHtml(it.label || '')}</span><span class="hud-motion-val">${escapeHtml(it.value || '')}</span></div>`).join('')}
     </div>` : ''}
   </div>
-  <div class="caption-stage">
+  <div class="caption-stage" data-position="${captionPosition}">
     ${chunkWords.length > 0 ? `<div class="caption-line">${wordsHtml}</div>` : ''}
   </div>
 </body>
 </html>`;
 }
 
-function renderHtmlToPng(chromeBin, htmlPath, pngPath) {
+function renderHtmlToPng(chromeBin, htmlPath, pngPath, dims = ASPECT_DIMENSIONS['9:16']) {
   runOrThrow(chromeBin, [
     '--headless=new',
     '--disable-gpu',
     '--no-sandbox',
     '--hide-scrollbars',
-    '--window-size=1080,1920',
+    `--window-size=${dims.width},${dims.height}`,
     `--screenshot=${pngPath}`,
     `file://${htmlPath}`,
   ], `Chrome screenshot ${pngPath}`);
 }
 
-async function renderOverlayPngsWithCdp(chromeBin, tasks) {
+async function renderOverlayPngsWithCdp(chromeBin, tasks, dims = ASPECT_DIMENSIONS['9:16']) {
   if (!tasks || tasks.length === 0) return;
   const chrome = spawn(chromeBin, [
     '--headless=new',
@@ -825,7 +1088,7 @@ async function renderOverlayPngsWithCdp(chromeBin, tasks) {
     '--no-sandbox',
     '--hide-scrollbars',
     '--remote-debugging-port=0',
-    '--window-size=1080,1920',
+    `--window-size=${dims.width},${dims.height}`,
     'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
@@ -883,8 +1146,8 @@ async function renderOverlayPngsWithCdp(chromeBin, tasks) {
     const { frameTree } = await sendCdp('Page.getFrameTree');
     const frameId = frameTree.frame.id;
     await sendCdp('Emulation.setDeviceMetricsOverride', {
-      width: 1080,
-      height: 1920,
+      width: dims.width,
+      height: dims.height,
       deviceScaleFactor: 1,
       mobile: false,
     });
@@ -916,21 +1179,31 @@ export function resolveFootageTrim(scene) {
   return { startS, clipDurS };
 }
 
+function buildPipCompositeTail({ pipInputIndex, maskInputIndex, overlayInputIndex, dims }) {
+  const pip = resolvePipGeometry(dims);
+  return `[${pipInputIndex}:v]scale=${pip.size}:${pip.size}:force_original_aspect_ratio=increase,crop=${pip.size}:${pip.size},setsar=1,format=rgba[piprgb];[${maskInputIndex}:v]format=gray[pipm];[piprgb][pipm]alphamerge[bubble];[bg][bubble]overlay=W-w-${pip.right}:${pip.top}:shortest=1[bgpip];[bgpip][${overlayInputIndex}:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
+}
+
 export function buildSplitFilterComplex({
   layout = 'split_top',
   eqFilter = 'eq=contrast=1:saturation=1',
   fadeIn = '',
   hasPip = false,
   trimFilter = '',
+  dims = ASPECT_DIMENSIONS['9:16'],
 }) {
+  const w = dims.width;
+  // Both halves must stay even for yuv420p (1350 -> 676 + 674).
+  const primaryH = Math.ceil(dims.height / 4) * 2;
+  const secondaryH = dims.height - primaryH;
   const primaryChain = trimFilter
-    ? `[0:v]${trimFilter},scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setsar=1[p]`
-    : `[0:v]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setsar=1[p]`;
-  const secondaryChain = `[1:v]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setsar=1[s]`;
+    ? `[0:v]${trimFilter},scale=${w}:${primaryH}:force_original_aspect_ratio=increase,crop=${w}:${primaryH},setsar=1[p]`
+    : `[0:v]scale=${w}:${primaryH}:force_original_aspect_ratio=increase,crop=${w}:${primaryH},setsar=1[p]`;
+  const secondaryChain = `[1:v]scale=${w}:${secondaryH}:force_original_aspect_ratio=increase,crop=${w}:${secondaryH},setsar=1[s]`;
   const stackOrder = layout === 'split_bottom' ? '[s][p]' : '[p][s]';
   const stackChain = `${stackOrder}vstack=inputs=2,${eqFilter}${fadeIn}[bg]`;
   const tail = hasPip
-    ? `[4:v]scale=320:320:force_original_aspect_ratio=increase,crop=320:320,setsar=1,format=rgba[piprgb];[5:v]format=gray[pipm];[piprgb][pipm]alphamerge[bubble];[bg][bubble]overlay=W-w-44:430:shortest=1[bgpip];[bgpip][2:v]overlay=0:0:shortest=1,format=yuv420p[v]`
+    ? buildPipCompositeTail({ pipInputIndex: 4, maskInputIndex: 5, overlayInputIndex: 2, dims })
     : `[bg][2:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
   return `${primaryChain};${secondaryChain};${stackChain};${tail}`;
 }
@@ -1127,7 +1400,7 @@ async function synthesizeSceneAudio({ scene, storyboard, outWav, workDir, ffmpeg
   return { backend: 'ffmpeg_silence_fallback', model_used: null, duration: scene.seconds, words: distributeWordTimings(scene.script, scene.seconds) };
 }
 
-function buildSceneOverlayTimeline({ scene, totalScenes, storyboard = {}, styleProfile, words, totalDur, workDir, hasPip = false }) {
+function buildSceneOverlayTimeline({ scene, totalScenes, storyboard = {}, styleProfile, words, totalDur, workDir, hasPip = false, showHeadline = true }) {
   const chunks = groupWordsIntoChunks(words);
   const events = [];
   const tasks = [];
@@ -1135,7 +1408,7 @@ function buildSceneOverlayTimeline({ scene, totalScenes, storyboard = {}, styleP
   const basePng = join(workDir, `scene-${scene.n}-ov-base.png`);
   tasks.push({
     pngPath: basePng,
-    html: buildCaptionOverlayHtml({ scene, totalScenes, storyboard, styleProfile, chunkWords: [], activeWordIndex: -1, hasPip }),
+    html: buildCaptionOverlayHtml({ scene, totalScenes, storyboard, styleProfile, chunkWords: [], activeWordIndex: -1, hasPip, showHeadline }),
   });
 
   let cursor = 0;
@@ -1156,7 +1429,7 @@ function buildSceneOverlayTimeline({ scene, totalScenes, storyboard = {}, styleP
       const pngPath = join(workDir, `scene-${scene.n}-ov-${frameIdx++}.png`);
       tasks.push({
         pngPath,
-        html: buildCaptionOverlayHtml({ scene, totalScenes, storyboard, styleProfile, chunkWords: chunk, activeWordIndex: wi, hasPip }),
+        html: buildCaptionOverlayHtml({ scene, totalScenes, storyboard, styleProfile, chunkWords: chunk, activeWordIndex: wi, hasPip, showHeadline }),
       });
       events.push({ pngPath, duration: Number(dur.toFixed(3)) });
       cursor += dur;
@@ -1180,17 +1453,18 @@ function buildSceneOverlayTimeline({ scene, totalScenes, storyboard = {}, styleP
   return { concatPath, tasks };
 }
 
-function kenBurnsExpr(sceneN, frames) {
+export function kenBurnsExpr(sceneN, frames, dims = ASPECT_DIMENSIONS['9:16']) {
   const f = Math.max(frames, 2);
+  const size = `${dims.width}x${dims.height}`;
   switch (sceneN % 4) {
     case 1:
-      return `zoompan=z='1.0+0.12*on/${f}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=1080x1920:fps=30`;
+      return `zoompan=z='1.0+0.12*on/${f}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=${size}:fps=30`;
     case 2:
-      return `zoompan=z='1.12-0.10*on/${f}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=1080x1920:fps=30`;
+      return `zoompan=z='1.12-0.10*on/${f}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=${size}:fps=30`;
     case 3:
-      return `zoompan=z='1.08':x='(iw-iw/zoom)*on/${f}':y='ih/2-(ih/zoom/2)':d=${f}:s=1080x1920:fps=30`;
+      return `zoompan=z='1.08':x='(iw-iw/zoom)*on/${f}':y='ih/2-(ih/zoom/2)':d=${f}:s=${size}:fps=30`;
     default:
-      return `zoompan=z='1.08':x='(iw-iw/zoom)*(1-on/${f})':y='ih/2-(ih/zoom/2)':d=${f}:s=1080x1920:fps=30`;
+      return `zoompan=z='1.08':x='(iw-iw/zoom)*(1-on/${f})':y='ih/2-(ih/zoom/2)':d=${f}:s=${size}:fps=30`;
   }
 }
 
@@ -1209,20 +1483,29 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
   if (wantsPipLipsync && !process.env.FAL_KEY) {
     throw new Error('KEY_MISSING: FAL_KEY is required when pip_lipsync is enabled');
   }
+  const isAvatarMode = storyboard.mode === 'avatar';
+  if (isAvatarMode && storyboard.character?.provider === 'fal' && !process.env.FAL_KEY) {
+    throw Object.assign(new Error('KEY_MISSING: FAL_KEY is required for fal avatar lipsync'), { code: 'KEY_MISSING' });
+  }
 
   const ffmpegBin = caps.tools.ffmpeg.path || 'ffmpeg';
   const ffprobeBin = caps.tools.ffprobe.path || 'ffprobe';
   const chromeBin = caps.tools.chrome.path;
+  const dims = resolveAspectDimensions(storyboard);
+  const transition = resolveTransition(storyboard);
+  const wantsSilenceTrim = resolveTrimSilence(storyboard);
+  const captionPosition = resolveCaptionPosition(storyboard, styleProfile);
+  const highlight = resolveHighlightColor(storyboard, styleProfile);
 
   const workDir = join(outDir, '_work');
   mkdirSync(workDir, { recursive: true });
 
-  // 1. Render cover.jpg (1080x1920, <= 2 MiB, center_4x5_in_9x16 safe zone)
+  // 1. Render cover.jpg (aspect canvas, <= 2 MiB, centered 4:5 safe zone)
   const coverHtml = join(workDir, 'cover.html');
   const coverPng = join(workDir, 'cover.png');
   const coverJpg = join(outDir, 'cover.jpg');
   writeFileSync(coverHtml, buildCoverHtml({ storyboard, styleProfile }), 'utf8');
-  renderHtmlToPng(chromeBin, coverHtml, coverPng);
+  renderHtmlToPng(chromeBin, coverHtml, coverPng, dims);
   runOrThrow(ffmpegBin, ['-y', '-i', coverPng, '-q:v', '3', coverJpg], 'Convert cover.jpg');
   const coverBytes = statSync(coverJpg).size;
   if (coverBytes > 2 * 1024 * 1024) {
@@ -1238,6 +1521,9 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
   const sceneStartTimes = {};
   let timelineCursor = 0;
 
+  const silenceTrim = { enabled: wantsSilenceTrim, scenes_trimmed: 0, removed_s: 0 };
+
+  // 2a. Voice pass: synthesize (and optionally silence-trim) every scene so durations are final.
   for (const scene of storyboard.scenes) {
     const wavPath = join(workDir, `scene-${scene.n}.wav`);
     const audioInfo = await synthesizeSceneAudio({
@@ -1251,30 +1537,72 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     });
     voiceBackend = audioInfo.backend;
     voiceModelUsed = audioInfo.model_used ?? null;
-    const dur = audioInfo.duration;
+    let dur = audioInfo.duration;
+    let words = audioInfo.words || [];
+    if (wantsSilenceTrim) {
+      const trimmed = trimSilenceWav({ ffmpegBin, ffprobeBin, wavPath, words });
+      if (trimmed.applied) {
+        dur = Math.max(0.8, Number((trimmed.duration + 0.25).toFixed(2)));
+        words = trimmed.words;
+        silenceTrim.scenes_trimmed += 1;
+        silenceTrim.removed_s = Number((silenceTrim.removed_s + trimmed.removedS).toFixed(3));
+      }
+    }
     sceneStartTimes[scene.n] = Number(timelineCursor.toFixed(3));
     timelineCursor += dur;
     const hasVideoClip = Boolean(scene.video_clip && existsSync(scene.video_clip));
     const hasBgImage = !hasVideoClip && Boolean(scene.background_image && existsSync(scene.background_image));
-    const hasPip = (hasVideoClip || hasBgImage) && Boolean(scene.pip_video && existsSync(scene.pip_video));
-    let overlayConcatPath = null;
+    const hasPip = Boolean(scene.pip_video && existsSync(scene.pip_video));
+    preparedScenes.push({ scene, wavPath, dur, words, hasVideoClip, hasBgImage, hasPip, overlayConcatPath: null, avatarPrimary: null });
+  }
 
-    if (hasVideoClip || hasBgImage) {
-      const timeline = buildSceneOverlayTimeline({
-        scene,
-        totalScenes,
-        storyboard,
-        styleProfile,
-        words: audioInfo.words || [],
-        totalDur: dur,
-        workDir,
-        hasPip,
-      });
-      overlayConcatPath = timeline.concatPath;
-      allOverlayTasks.push(...timeline.tasks);
+  // 2b. Avatar A-roll: slice the HeyGen master (or fal LatentSync result) into per-scene segments.
+  //     layout 'pip' puts the avatar in the bubble over B-roll; any other layout makes it the primary clip.
+  let avatarAssembly = null;
+  if (isAvatarMode) {
+    avatarAssembly = await assembleAvatarAroll({
+      storyboard,
+      preparedScenes,
+      workDir,
+      ffmpegBin,
+      dims,
+      lipsyncFn: lipsyncWithFal,
+    });
+    if (avatarAssembly.assembled) {
+      for (const item of preparedScenes) {
+        const seg = avatarAssembly.segments.get(item.scene.n);
+        if (!seg) continue;
+        const layout = item.scene.media?.layout || 'full';
+        if (layout === 'pip') {
+          item.effectivePipVideo = seg.videoPath;
+          item.effectivePipStartS = seg.startS;
+          item.hasPip = true;
+        } else {
+          item.avatarPrimary = { path: seg.videoPath, startS: seg.startS, provider: seg.provider };
+          item.hasVideoClip = true;
+          item.hasBgImage = false;
+        }
+      }
     }
+  }
 
-    preparedScenes.push({ scene, wavPath, dur, hasVideoClip, hasBgImage, hasPip, overlayConcatPath });
+  // 2c. Caption pass: every scene (footage, B-roll, avatar, and faceless cards) gets synced word-pop captions.
+  for (const item of preparedScenes) {
+    const isCard = !item.hasVideoClip && !item.hasBgImage;
+    const timeline = buildSceneOverlayTimeline({
+      scene: item.scene,
+      totalScenes,
+      storyboard,
+      styleProfile,
+      words: item.words,
+      totalDur: item.dur,
+      workDir,
+      hasPip: item.hasPip,
+      // The faceless backdrop card already shows on_screen_text large; skip the duplicate headline pill.
+      showHeadline: !isCard,
+    });
+    item.overlayConcatPath = timeline.concatPath;
+    allOverlayTasks.push(...timeline.tasks);
   }
 
   // 2b. Optional ElevenLabs cinematic SFX + music_v1 generation (approved storyboard only)
@@ -1294,14 +1622,15 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
 
   // 3. Batch-render all transparent animated-caption PNGs via a single Chrome CDP session
   if (allOverlayTasks.length > 0) {
-    await renderOverlayPngsWithCdp(chromeBin, allOverlayTasks);
+    await renderOverlayPngsWithCdp(chromeBin, allOverlayTasks, dims);
   }
 
   const anyPip = preparedScenes.some((item) => item.hasPip);
   if (wantsPipLipsync && anyPip) {
     const pipGroups = new Map();
     for (const item of preparedScenes) {
-      if (!item.hasPip) continue;
+      // Avatar bubbles are already lip-synced upstream; only group raw pip_video scenes.
+      if (!item.hasPip || item.effectivePipVideo || !item.scene.pip_video) continue;
       const key = item.scene.pip_video;
       if (!pipGroups.has(key)) pipGroups.set(key, []);
       pipGroups.get(key).push(item);
@@ -1352,35 +1681,46 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
   }
 
   const pipMaskPath = join(workDir, 'pip-mask.png');
+  const pipGeo = resolvePipGeometry(dims);
   if (anyPip) {
+    const half = pipGeo.size / 2;
+    const r = half - 4;
     runOrThrow(ffmpegBin, [
-      '-y', '-f', 'lavfi', '-i', 'color=c=black:s=320x320:d=1',
-      '-vf', "format=gray,geq=lum='if(lte(pow(X-160,2)+pow(Y-160,2),156*156),255,0)'",
+      '-y', '-f', 'lavfi', '-i', `color=c=black:s=${pipGeo.size}x${pipGeo.size}:d=1`,
+      '-vf', `format=gray,geq=lum='if(lte(pow(X-${half},2)+pow(Y-${half},2),${r}*${r}),255,0)'`,
       '-frames:v', '1', pipMaskPath,
     ], 'Generate circular PiP mask');
   }
 
-  // 4. Encode each scene MP4 segment (real video_clip, Ken Burns B-roll, or styled card fallback)
+  // 4. Encode each scene MP4 segment (avatar A-roll, real video_clip, Ken Burns B-roll, or faceless card + captions)
   const segmentPaths = [];
   const eqFilter = `eq=contrast=${styleProfile.grade.contrast}:saturation=${styleProfile.grade.saturation}`;
+  const W = dims.width;
+  const H = dims.height;
+  // xfade blends neighbouring scenes; a per-scene fade-from-black would flash inside the blend.
+  const useSceneFadeIn = transition.kind === 'none' || preparedScenes.length < 2;
 
   for (const item of preparedScenes) {
     const { scene, wavPath, dur, hasVideoClip, hasBgImage, hasPip, overlayConcatPath } = item;
     const segPath = join(workDir, `scene-${scene.n}.mp4`);
-    const fadeIn = scene.n > 1 ? ',fade=t=in:st=0:d=0.14' : '';
+    const fadeIn = useSceneFadeIn && scene.n > 1 ? ',fade=t=in:st=0:d=0.14' : '';
     const pipPath = item.effectivePipVideo || scene.pip_video;
     const pipStartS = item.effectivePipVideo ? item.effectivePipStartS : (Number(scene.pip_start_s) || 0);
     const pipStartArgs = pipStartS > 0 ? ['-ss', pipStartS.toFixed(3)] : [];
     const pipInputs = hasPip ? ['-stream_loop', '-1', ...pipStartArgs, '-i', pipPath, '-loop', '1', '-i', pipMaskPath] : [];
     const compositeTail = hasPip
-      ? `[3:v]scale=320:320:force_original_aspect_ratio=increase,crop=320:320,setsar=1,format=rgba[piprgb];[4:v]format=gray[pipm];[piprgb][pipm]alphamerge[bubble];[bg][bubble]overlay=W-w-44:430:shortest=1[bgpip];[bgpip][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`
+      ? buildPipCompositeTail({ pipInputIndex: 3, maskInputIndex: 4, overlayInputIndex: 1, dims })
       : `[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
+    const primaryClipPath = item.avatarPrimary?.path || scene.video_clip;
+    const primaryTrim = item.avatarPrimary
+      ? { startS: item.avatarPrimary.startS, clipDurS: null }
+      : resolveFootageTrim(scene);
 
     const layout = scene.media?.layout || 'full';
     const isSplit = (layout === 'split_top' || layout === 'split_bottom') && (hasVideoClip || hasBgImage);
 
     if (isSplit) {
-      const { startS, clipDurS } = resolveFootageTrim(scene);
+      const { startS, clipDurS } = primaryTrim;
       const startArgs = hasVideoClip && startS > 0 ? ['-ss', startS.toFixed(3)] : [];
       const trimFilter = hasVideoClip && clipDurS !== null
         ? `trim=duration=${clipDurS.toFixed(3)},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${Math.max(0, dur - clipDurS + 0.5).toFixed(2)}`
@@ -1393,17 +1733,17 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
         const cardHtml = join(workDir, `scene-${scene.n}-split-card.html`);
         const cardPng = join(workDir, `scene-${scene.n}-split-card.png`);
         writeFileSync(cardHtml, buildSceneHtml({ scene, totalScenes, storyboard, styleProfile }), 'utf8');
-        renderHtmlToPng(chromeBin, cardHtml, cardPng);
+        renderHtmlToPng(chromeBin, cardHtml, cardPng, dims);
         secondaryPath = cardPng;
         secondaryIsVideo = false;
       }
       const primaryInputs = hasVideoClip
-        ? ['-stream_loop', '-1', ...startArgs, '-i', scene.video_clip]
+        ? ['-stream_loop', '-1', ...startArgs, '-i', primaryClipPath]
         : ['-loop', '1', '-i', scene.background_image];
       const secondaryInputs = secondaryIsVideo
         ? ['-stream_loop', '-1', '-i', secondaryPath]
         : ['-loop', '1', '-i', secondaryPath];
-      const filterComplex = buildSplitFilterComplex({ layout, eqFilter, fadeIn, hasPip, trimFilter });
+      const filterComplex = buildSplitFilterComplex({ layout, eqFilter, fadeIn, hasPip, trimFilter, dims });
       runOrThrow(ffmpegBin, [
         '-y',
         ...primaryInputs,
@@ -1422,15 +1762,15 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
         segPath,
       ], `Encode split (${layout}) segment ${scene.n}`);
     } else if (hasVideoClip) {
-      const { startS, clipDurS } = resolveFootageTrim(scene);
+      const { startS, clipDurS } = primaryTrim;
       const startArgs = startS > 0 ? ['-ss', startS.toFixed(3)] : [];
       const trimPrefix = clipDurS !== null
         ? `trim=duration=${clipDurS.toFixed(3)},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${Math.max(0, dur - clipDurS + 0.5).toFixed(2)},`
         : '';
-      const filterComplex = `[0:v]${trimPrefix}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,${eqFilter}${fadeIn}[bg];${compositeTail}`;
+      const filterComplex = `[0:v]${trimPrefix}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,${eqFilter}${fadeIn}[bg];${compositeTail}`;
       runOrThrow(ffmpegBin, [
         '-y',
-        '-stream_loop', '-1', ...startArgs, '-i', scene.video_clip,
+        '-stream_loop', '-1', ...startArgs, '-i', primaryClipPath,
         '-f', 'concat', '-safe', '0', '-i', overlayConcatPath,
         '-i', wavPath,
         ...pipInputs,
@@ -1443,11 +1783,11 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
         '-c:a', 'aac', '-b:a', '128k',
         '-shortest',
         segPath,
-      ], `Encode video_clip segment ${scene.n}`);
+      ], item.avatarPrimary ? `Encode avatar A-roll segment ${scene.n}` : `Encode video_clip segment ${scene.n}`);
     } else if (hasBgImage) {
       const frames = Math.max(2, Math.ceil(dur * 30));
-      const kb = kenBurnsExpr(scene.n, frames);
-      const filterComplex = `[0:v]scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,${kb},${eqFilter}${fadeIn}[bg];${compositeTail}`;
+      const kb = kenBurnsExpr(scene.n, frames, dims);
+      const filterComplex = `[0:v]scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},${kb},${eqFilter}${fadeIn}[bg];${compositeTail}`;
       runOrThrow(ffmpegBin, [
         '-y',
         '-i', scene.background_image,
@@ -1465,37 +1805,72 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
         segPath,
       ], `Encode B-roll segment ${scene.n}`);
     } else {
+      // Faceless: styled backdrop card + synced word-pop caption overlay (same HUD/caption system as footage).
       const htmlPath = join(workDir, `scene-${scene.n}.html`);
       const pngPath = join(workDir, `scene-${scene.n}.png`);
-      writeFileSync(htmlPath, buildSceneHtml({ scene, totalScenes, storyboard, styleProfile }), 'utf8');
-      renderHtmlToPng(chromeBin, htmlPath, pngPath);
+      writeFileSync(htmlPath, buildSceneHtml({ scene, totalScenes, storyboard, styleProfile, variant: 'backdrop' }), 'utf8');
+      renderHtmlToPng(chromeBin, htmlPath, pngPath, dims);
+      const filterComplex = `[0:v]scale=${W}:${H},setsar=1,${eqFilter}${fadeIn}[bg];${compositeTail}`;
       runOrThrow(ffmpegBin, [
         '-y',
         '-loop', '1', '-i', pngPath,
+        '-f', 'concat', '-safe', '0', '-i', overlayConcatPath,
         '-i', wavPath,
+        ...pipInputs,
+        '-filter_complex', filterComplex,
+        '-map', '[v]',
+        '-map', '2:a',
         '-t', dur.toFixed(2),
-        '-vf', `scale=1080:1920,${eqFilter},format=yuv420p`,
         '-r', '30',
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22',
         '-c:a', 'aac', '-b:a', '128k',
         '-shortest',
         segPath,
-      ], `Encode segment ${scene.n}`);
+      ], `Encode faceless caption segment ${scene.n}`);
     }
     segmentPaths.push(segPath);
   }
 
-  // 5. Concatenate segments into video.mp4 (and optionally mix ducked background music)
-  const concatFile = join(workDir, 'concat.txt');
-  writeFileSync(concatFile, segmentPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n') + '\n', 'utf8');
+  // 5. Join segments into video-raw.mp4: xfade transitions when requested (>= 2 scenes), else stream-copy concat.
   const videoPath = join(outDir, 'video.mp4');
   const rawVideoPath = join(workDir, 'video-raw.mp4');
-  runOrThrow(ffmpegBin, [
-    '-y', '-f', 'concat', '-safe', '0', '-i', concatFile,
-    '-c', 'copy',
-    '-movflags', '+faststart',
-    rawVideoPath,
-  ], 'Concatenate video-raw.mp4');
+  const segmentDurations = segmentPaths.map((p) => probeDuration(ffprobeBin, p));
+  const xfadePlan = buildTransitionFilterComplex({
+    transition: transition.kind,
+    segmentDurations,
+    transitionS: transition.durationS,
+  });
+  let transitionApplied = false;
+  if (xfadePlan) {
+    const xfadeRes = spawnSync(ffmpegBin, [
+      '-y',
+      ...segmentPaths.flatMap((p) => ['-i', p]),
+      '-filter_complex', xfadePlan.filterComplex,
+      '-map', xfadePlan.videoLabel,
+      '-map', xfadePlan.audioLabel,
+      '-r', '30',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-b:a', '128k',
+      '-movflags', '+faststart',
+      rawVideoPath,
+    ], { encoding: 'utf8' });
+    if (xfadeRes.status === 0 && existsSync(rawVideoPath)) {
+      transitionApplied = true;
+    } else {
+      process.stderr.write(`[engine] xfade '${transition.kind}' failed; falling back to hard cuts: ${(xfadeRes.stderr || '').slice(-300)}\n`);
+      rmSync(rawVideoPath, { force: true });
+    }
+  }
+  if (!transitionApplied) {
+    const concatFile = join(workDir, 'concat.txt');
+    writeFileSync(concatFile, segmentPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n') + '\n', 'utf8');
+    runOrThrow(ffmpegBin, [
+      '-y', '-f', 'concat', '-safe', '0', '-i', concatFile,
+      '-c', 'copy',
+      '-movflags', '+faststart',
+      rawVideoPath,
+    ], 'Concatenate video-raw.mp4');
+  }
 
   const isAudioV3 = storyboard.audio_master === 'audio_v3';
   const cinematicMusicPath = cinematicAudio?.manifest?.music?.path && existsSync(cinematicAudio.manifest.music.path)
@@ -1544,7 +1919,8 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
       ? storyboard.music_volume
       : (duckVol ?? (isAudioV3 ? 0.20 : 0.10));
     const fadeOutAt = Math.max(0, rawDur - 1.2).toFixed(2);
-    const useSidechain = isAudioV3 || Boolean(cinematicMusicPath);
+    // Avatar A-roll always ducks the music bed under the talking head.
+    const useSidechain = isAudioV3 || Boolean(cinematicMusicPath) || Boolean(avatarAssembly?.assembled);
     const filterComplex = useSidechain
       ? `[0:a]asplit=2[vo_mix][vo_sc];[1:a]volume=${musicVol},afade=t=in:st=0:d=0.4,afade=t=out:st=${fadeOutAt}:d=1.2[music_pre];[music_pre][vo_sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=320[music_duck];[vo_mix][music_duck]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14.5:TP=-1.5:LRA=7[aout]`
       : `[0:a]volume=1.0[va];[1:a]volume=${musicVol},afade=t=in:st=0:d=0.4,afade=t=out:st=${fadeOutAt}:d=1.2[ma];[va][ma]amix=inputs=2:duration=first:dropout_transition=2[aout]`;
@@ -1591,7 +1967,7 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
   const fpsSample = Math.max(0.1, 4 / Math.max(durationS, 1));
   runOrThrow(ffmpegBin, [
     '-y', '-i', videoPath,
-    '-vf', `fps=${fpsSample.toFixed(4)},scale=540:960,tile=2x2`,
+    '-vf', `fps=${fpsSample.toFixed(4)},scale=${W / 2}:-2,tile=2x2`,
     '-frames:v', '1', '-q:v', '4',
     contactSheetPath,
   ], 'Generate contact-sheet.jpg');
@@ -1602,9 +1978,30 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
   const manifest = {
     storyboard_id: storyboard.storyboard_id,
     style_id: styleProfile.style_id,
+    aspect: dims.aspect,
+    width: W,
+    height: H,
     voice_provider: storyboard.voice.provider,
     voice_backend: voiceBackend,
     voice_model_used: voiceModelUsed,
+    captions: { position: captionPosition, highlight_color: highlight.color, word_pop: true },
+    transition: {
+      requested: transition.kind,
+      applied: transitionApplied,
+      xfade: transitionApplied ? xfadePlan.xfade : null,
+      duration_s: transitionApplied ? xfadePlan.transitionS : 0,
+    },
+    silence_trim: silenceTrim,
+    avatar: avatarAssembly?.assembled
+      ? {
+          enabled: true,
+          provider: avatarAssembly.plan.provider || avatarAssembly.segments.values().next().value?.provider || null,
+          character: avatarAssembly.plan.characterName,
+          likeness_confirmed: avatarAssembly.plan.likenessConfirmed,
+          synthetic_disclosure: true,
+          scenes: [...avatarAssembly.segments.keys()],
+        }
+      : { enabled: false, provider: null, scenes: [] },
     cinematic_audio: {
       sfx_count: effectiveSfx.length,
       music_generated: Boolean(cinematicMusicPath),

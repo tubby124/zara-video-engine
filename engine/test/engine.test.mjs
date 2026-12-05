@@ -9,20 +9,48 @@ import { tmpdir } from 'node:os';
 import { writeCapabilities } from '../bin/capabilities.mjs';
 import { validateStoryboardContract, resolveStyleProfile } from '../bin/contract-check.mjs';
 import {
+  ASPECT_DIMENSIONS,
   buildCaptionOverlayHtml,
   buildCoverHtml,
   buildSceneHtml,
+  buildSilenceTrimFilter,
   buildSplitFilterComplex,
+  buildTransitionFilterComplex,
   groupWordsIntoChunks,
+  kenBurnsExpr,
+  parseSilenceDetect,
   parseWordTimingsFromAlignment,
+  planSilenceTrim,
   renderStoryboard,
+  resolveAspectDimensions,
+  resolveCaptionPosition,
   resolveFootageTrim,
+  resolveHighlightColor,
+  resolvePipGeometry,
+  resolveTransition,
+  resolveTrimSilence,
 } from '../bin/render-scene.mjs';
 import { buildShortAudioPlan, generateCinematicAudio } from '../bin/cinematic-audio.mjs';
-import { assembleAvatarAroll, planAvatarSegments } from '../bin/avatar.mjs';
+import { assembleAvatarAroll, planAvatarSegments, resolveLipsyncFrameSize } from '../bin/avatar.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..', '..');
+
+function probeVideo(path) {
+  const res = spawnSync('ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height',
+    '-show_entries', 'format=duration',
+    '-of', 'json', path,
+  ], { encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  const parsed = JSON.parse(res.stdout);
+  return {
+    width: parsed.streams[0].width,
+    height: parsed.streams[0].height,
+    duration: Number(parsed.format.duration),
+  };
+}
 
 test('engine doctor writes capabilities.json with expected tool & mode keys', () => {
   const out = join(tmpdir(), `caps-${Date.now()}.json`);
@@ -764,6 +792,399 @@ test('avatar helper plans segments and assembles both HeyGen and mocked fal Late
       else process.env.FAL_KEY = prevFal;
     }
   } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveAspectDimensions drives cover/scene/overlay canvases, split halves, Ken Burns, and PiP geometry', () => {
+  assert.deepEqual(resolveAspectDimensions('9:16'), { aspect: '9:16', width: 1080, height: 1920 });
+  assert.deepEqual(resolveAspectDimensions('16:9'), { aspect: '16:9', width: 1920, height: 1080 });
+  assert.deepEqual(resolveAspectDimensions('1:1'), { aspect: '1:1', width: 1080, height: 1080 });
+  assert.deepEqual(resolveAspectDimensions('4:5'), { aspect: '4:5', width: 1080, height: 1350 });
+  assert.deepEqual(resolveAspectDimensions({ aspect: 'bogus' }), { aspect: '9:16', width: 1080, height: 1920 });
+  assert.deepEqual(Object.keys(ASPECT_DIMENSIONS).sort(), ['16:9', '1:1', '4:5', '9:16']);
+
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const sp = resolveStyleProfile('preset:realtor-trust');
+
+  const coverWide = buildCoverHtml({ storyboard: { ...base, aspect: '16:9' }, styleProfile: sp });
+  assert.ok(coverWide.includes('width: 1920px;'));
+  assert.ok(coverWide.includes('height: 1080px;'));
+  // On 16:9 the 4:5 safe box is the full 1080 height, top-aligned at 0.
+  assert.ok(coverWide.includes('top: 0px;'));
+  assert.ok(coverWide.includes('height: 1080px;'));
+  const coverTall = buildCoverHtml({ storyboard: base, styleProfile: sp });
+  assert.ok(coverTall.includes('top: 285px;'));
+  assert.ok(coverTall.includes('height: 1350px;'));
+
+  const sceneSquare = buildSceneHtml({ scene: base.scenes[0], totalScenes: 3, storyboard: { ...base, aspect: '1:1' }, styleProfile: sp });
+  assert.ok(sceneSquare.includes('width: 1080px;\n    height: 1080px;'));
+  const overlay45 = buildCaptionOverlayHtml({
+    scene: base.scenes[0], totalScenes: 3, storyboard: { ...base, aspect: '4:5' }, styleProfile: sp,
+    chunkWords: [{ text: 'HI' }], activeWordIndex: 0, hasPip: true,
+  });
+  assert.ok(overlay45.includes('width: 1080px;\n    height: 1350px;'));
+  assert.ok(overlay45.includes(`top: ${resolvePipGeometry(ASPECT_DIMENSIONS['4:5']).top}px;`));
+  assert.equal(resolvePipGeometry(ASPECT_DIMENSIONS['16:9']).top, 242);
+  assert.equal(resolvePipGeometry(ASPECT_DIMENSIONS['9:16']).top, 430);
+
+  const split45 = buildSplitFilterComplex({ layout: 'split_top', dims: ASPECT_DIMENSIONS['4:5'] });
+  assert.ok(split45.includes('scale=1080:676:force_original_aspect_ratio=increase,crop=1080:676'));
+  assert.ok(split45.includes('scale=1080:674:force_original_aspect_ratio=increase,crop=1080:674'));
+  const splitWide = buildSplitFilterComplex({ layout: 'split_bottom', dims: ASPECT_DIMENSIONS['16:9'], hasPip: true });
+  assert.ok(splitWide.includes('scale=1920:540'));
+  assert.ok(splitWide.includes('overlay=W-w-44:242:shortest=1'));
+  const legacy = buildSplitFilterComplex({ layout: 'split_top' });
+  assert.ok(legacy.includes('scale=1080:960'));
+
+  assert.ok(kenBurnsExpr(1, 60, ASPECT_DIMENSIONS['16:9']).includes('s=1920x1080'));
+  assert.ok(kenBurnsExpr(2, 60).includes('s=1080x1920'));
+
+  assert.deepEqual(resolveLipsyncFrameSize(ASPECT_DIMENSIONS['9:16']), { width: 720, height: 1280 });
+  assert.deepEqual(resolveLipsyncFrameSize(ASPECT_DIMENSIONS['16:9']), { width: 1280, height: 720 });
+  assert.deepEqual(resolveLipsyncFrameSize(ASPECT_DIMENSIONS['1:1']), { width: 720, height: 720 });
+  assert.deepEqual(resolveLipsyncFrameSize(ASPECT_DIMENSIONS['4:5']), { width: 720, height: 900 });
+});
+
+test('renderStoryboard outputs 16:9, 1:1 and 4:5 MP4s at the contract dimensions with faceless word-pop captions', async () => {
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const sp = resolveStyleProfile('preset:minimal-light');
+  const cases = [
+    { aspect: '16:9', platform: 'youtube_short', extra: {} },
+    { aspect: '1:1', platform: 'instagram_reel', extra: { captionPosition: 'center', highlightColor: '#12AB34' } },
+    { aspect: '4:5', platform: 'facebook_reel', extra: { captionPosition: 'top' } },
+  ];
+  for (const c of cases) {
+    const outDir = join(tmpdir(), `aspect-${c.aspect.replace(':', 'x')}-${Date.now()}`);
+    mkdirSync(outDir, { recursive: true });
+    try {
+      const sb = {
+        ...base,
+        ...c.extra,
+        aspect: c.aspect,
+        platform: c.platform,
+        scenes: [{ ...base.scenes[0], script: 'Aspect check scene one', seconds: 1.5 }],
+        target_seconds: 5,
+        voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+      };
+      const manifest = await renderStoryboard({ storyboard: sb, styleProfile: sp, outDir });
+      const expected = ASPECT_DIMENSIONS[c.aspect];
+      assert.equal(manifest.aspect, c.aspect);
+      assert.equal(manifest.width, expected.width);
+      assert.equal(manifest.height, expected.height);
+      const probed = probeVideo(manifest.video_path);
+      assert.equal(probed.width, expected.width, `${c.aspect} width`);
+      assert.equal(probed.height, expected.height, `${c.aspect} height`);
+      const cover = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', manifest.cover_path], { encoding: 'utf8' });
+      assert.equal(cover.stdout.trim(), `${expected.width},${expected.height}`);
+      assert.equal(manifest.frame0_clean, true);
+      // Faceless scenes now get the animated caption overlay frames instead of a static script card.
+      assert.equal(existsSync(join(outDir, '_work', 'scene-1-ov-base.png')), true);
+      assert.equal(existsSync(join(outDir, '_work', 'scene-1-ov-0.png')), true);
+      assert.equal(manifest.captions.word_pop, true);
+      assert.equal(manifest.captions.position, c.extra.captionPosition || 'bottom');
+      if (c.extra.highlightColor) assert.equal(manifest.captions.highlight_color, c.extra.highlightColor);
+      const backdropHtml = readFileSync(join(outDir, '_work', 'scene-1.html'), 'utf8');
+      assert.equal(backdropHtml.includes('visual-tag'), false);
+      assert.equal(backdropHtml.includes('class="caption-box"'), false);
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('faceless backdrop card drops raw visual prompt text; caption overlay honors captionPosition and highlightColor', () => {
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const sp = resolveStyleProfile('preset:comic-pop');
+  const scene = { ...base.scenes[0], visual: 'raw_prompt_slug_should_not_show', on_screen_text: 'Big Headline' };
+
+  const backdrop = buildSceneHtml({ scene, totalScenes: 2, storyboard: base, styleProfile: sp, variant: 'backdrop' });
+  assert.equal(backdrop.includes('visual-tag'), false);
+  assert.equal(backdrop.includes('raw prompt slug'), false);
+  assert.equal(backdrop.includes('class="caption-box"'), false);
+  assert.equal(backdrop.includes('SCENE 1 / 2'), false);
+  assert.ok(backdrop.includes('Big Headline'));
+  const card = buildSceneHtml({ scene, totalScenes: 2, storyboard: base, styleProfile: sp });
+  assert.equal(card.includes('visual-tag'), false);
+  assert.ok(card.includes('class="caption-box"'));
+  assert.ok(card.includes('SCENE 1 / 2'));
+
+  assert.equal(resolveCaptionPosition({}, sp), 'bottom');
+  assert.equal(resolveCaptionPosition({ captionPosition: 'TOP' }, sp), 'top');
+  assert.equal(resolveCaptionPosition({ caption_position: 'center' }, sp), 'center');
+  assert.equal(resolveCaptionPosition({ captionPosition: 'sideways' }, sp), 'bottom');
+  assert.deepEqual(resolveHighlightColor({ highlightColor: '#12AB34' }, sp), { color: '#12AB34', explicit: true });
+  assert.deepEqual(resolveHighlightColor({ highlightColor: 'red' }, sp), { color: sp.captions.highlight_color, explicit: false });
+
+  const words = [{ text: 'HELLO' }, { text: 'YXE' }];
+  const top = buildCaptionOverlayHtml({ scene, totalScenes: 2, storyboard: { ...base, captionPosition: 'top' }, styleProfile: sp, chunkWords: words, activeWordIndex: 0 });
+  assert.ok(top.includes('data-position="top"'));
+  assert.ok(/\.caption-stage \{[^}]*top: \d+px;/.test(top));
+  const center = buildCaptionOverlayHtml({ scene, totalScenes: 2, storyboard: { ...base, captionPosition: 'center' }, styleProfile: sp, chunkWords: words, activeWordIndex: 1 });
+  assert.ok(center.includes('data-position="center"'));
+  assert.ok(center.includes('translateY(-50%)'));
+  const bottom = buildCaptionOverlayHtml({ scene, totalScenes: 2, storyboard: base, styleProfile: sp, chunkWords: words, activeWordIndex: 0 });
+  assert.ok(bottom.includes('data-position="bottom"'));
+  assert.ok(/\.caption-stage \{[^}]*bottom: \d+px;/.test(bottom));
+
+  const highlighted = buildCaptionOverlayHtml({ scene, totalScenes: 2, storyboard: { ...base, highlightColor: '#12AB34' }, styleProfile: sp, chunkWords: words, activeWordIndex: 0 });
+  assert.ok(/\.word\.active \{[^}]*color: #12AB34;/.test(highlighted));
+  assert.ok(/\.word\.active \{[^}]*border: 3px solid #12AB34;/.test(highlighted));
+  assert.ok(highlighted.includes('<span class="word active">HELLO</span>'));
+  const noHeadline = buildCaptionOverlayHtml({ scene, totalScenes: 2, storyboard: base, styleProfile: sp, chunkWords: words, activeWordIndex: 0, showHeadline: false });
+  assert.equal(noHeadline.includes('class="headline-pill"'), false);
+  assert.ok(bottom.includes('class="headline-pill"'));
+});
+
+test('buildTransitionFilterComplex chains xfade + acrossfade and falls back safely for none/single-scene', () => {
+  assert.deepEqual(resolveTransition({}), { kind: 'none', xfade: null, durationS: 0.35 });
+  assert.deepEqual(resolveTransition({ transition: 'crossfade' }), { kind: 'crossfade', xfade: 'dissolve', durationS: 0.35 });
+  assert.deepEqual(resolveTransition({ transition: 'zoom', transition_seconds: 0.5 }), { kind: 'zoom', xfade: 'zoomin', durationS: 0.5 });
+  assert.equal(resolveTransition({ transition: 'wipe-sparkle' }).kind, 'none');
+  assert.equal(resolveTransition({ transition: 'slide' }).xfade, 'slideleft');
+  assert.equal(resolveTransition({ transition: 'fade' }).xfade, 'fade');
+
+  const plan = buildTransitionFilterComplex({ transition: 'fade', segmentDurations: [2, 3, 2.5], transitionS: 0.35 });
+  assert.equal(plan.xfade, 'fade');
+  assert.equal(plan.transitionS, 0.35);
+  assert.equal(plan.totalDurationS, 6.8);
+  assert.ok(plan.filterComplex.includes('[0:v][1:v]xfade=transition=fade:duration=0.350:offset=1.650[vx1]'));
+  assert.ok(plan.filterComplex.includes('[vx1][2:v]xfade=transition=fade:duration=0.350:offset=4.300[vout]'));
+  assert.ok(plan.filterComplex.includes('[0:a][1:a]acrossfade=d=0.350:c1=tri:c2=tri[ax1]'));
+  assert.ok(plan.filterComplex.includes('[ax1][2:a]acrossfade=d=0.350:c1=tri:c2=tri[aout]'));
+  assert.equal(plan.videoLabel, '[vout]');
+  assert.equal(plan.audioLabel, '[aout]');
+
+  // Short scenes clamp the blend to 40% of the shortest segment.
+  const clamped = buildTransitionFilterComplex({ transition: 'crossfade', segmentDurations: [0.5, 4], transitionS: 0.35 });
+  assert.equal(clamped.transitionS, 0.2);
+  assert.ok(clamped.filterComplex.includes('xfade=transition=dissolve'));
+
+  assert.equal(buildTransitionFilterComplex({ transition: 'none', segmentDurations: [2, 3] }), null);
+  assert.equal(buildTransitionFilterComplex({ transition: 'fade', segmentDurations: [4] }), null);
+  assert.equal(buildTransitionFilterComplex({ transition: 'fade', segmentDurations: [0.2, 3] }), null);
+  assert.equal(buildTransitionFilterComplex({ transition: 'unknown', segmentDurations: [2, 3] }), null);
+});
+
+test('renderStoryboard applies a crossfade xfade between two faceless scenes and shortens the join accordingly', async () => {
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const sp = resolveStyleProfile('preset:clean-modern');
+  const outDir = join(tmpdir(), `xfade-${Date.now()}`);
+  mkdirSync(outDir, { recursive: true });
+  try {
+    const sb = {
+      ...base,
+      transition: 'crossfade',
+      scenes: [
+        { ...base.scenes[0], n: 1, script: 'First beat', seconds: 1.5 },
+        { ...base.scenes[0], n: 2, script: 'Second beat', seconds: 1.5 },
+      ],
+      target_seconds: 5,
+      voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+    };
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile: sp, outDir });
+    assert.equal(manifest.transition.requested, 'crossfade');
+    assert.equal(manifest.transition.applied, true);
+    assert.equal(manifest.transition.xfade, 'dissolve');
+    assert.ok(manifest.transition.duration_s > 0.1 && manifest.transition.duration_s <= 0.35);
+    assert.equal(manifest.frame0_clean, true);
+    const segs = [1, 2].map((n) => probeVideo(join(outDir, '_work', `scene-${n}.mp4`)).duration);
+    const total = segs[0] + segs[1];
+    const final = probeVideo(manifest.video_path).duration;
+    assert.ok(final < total - manifest.transition.duration_s + 0.15, `xfade should overlap scenes: ${final} vs ${total}`);
+    assert.ok(final > total - manifest.transition.duration_s - 0.4);
+
+    // Single-scene storyboards fall back to a plain concat without erroring.
+    const single = { ...sb, scenes: [sb.scenes[0]] };
+    const singleOut = join(outDir, 'single');
+    const m2 = await renderStoryboard({ storyboard: single, styleProfile: sp, outDir: singleOut });
+    assert.equal(m2.transition.requested, 'crossfade');
+    assert.equal(m2.transition.applied, false);
+    assert.equal(existsSync(m2.video_path), true);
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('silence trim planner cuts lead/mid/tail dead air and remaps word timings', () => {
+  const parsed = parseSilenceDetect([
+    '[silencedetect @ 0x1] silence_start: 0',
+    '[silencedetect @ 0x1] silence_end: 0.5 | silence_duration: 0.5',
+    '[silencedetect @ 0x1] silence_start: 1.2',
+    '[silencedetect @ 0x1] silence_end: 2.2 | silence_duration: 1.0',
+    '[silencedetect @ 0x1] silence_start: 3.0',
+  ].join('\n'));
+  assert.deepEqual(parsed.silences, [{ start: 0, end: 0.5 }, { start: 1.2, end: 2.2 }]);
+  assert.equal(parsed.openStart, 3.0);
+
+  const plan = planSilenceTrim({
+    silences: [...parsed.silences, { start: parsed.openStart, end: 4 }],
+    durationS: 4,
+  });
+  assert.deepEqual(plan.removed, [{ start: 0, end: 0.38 }, { start: 1.32, end: 2.08 }, { start: 3.12, end: 4 }]);
+  assert.deepEqual(plan.keep, [{ start: 0.38, end: 1.32 }, { start: 2.08, end: 3.12 }]);
+  assert.equal(plan.removedS, 2.02);
+  assert.equal(plan.trimmedDurationS, 1.98);
+  assert.equal(plan.mapTime(0.5), 0.12);
+  assert.equal(plan.mapTime(1.0), 0.62);
+  assert.equal(plan.mapTime(1.5), 0.94); // inside a removed gap -> collapses to the cut point
+  assert.equal(plan.mapTime(2.5), 1.36);
+  assert.equal(plan.mapTime(4), 1.98);
+
+  const shortGap = planSilenceTrim({ silences: [{ start: 1.0, end: 1.3 }], durationS: 3 });
+  assert.deepEqual(shortGap.removed, []);
+  const allSilent = planSilenceTrim({ silences: [{ start: 0, end: 3 }], durationS: 3 });
+  assert.deepEqual(allSilent.removed, []);
+  assert.equal(allSilent.mapTime(1.5), 1.5);
+
+  assert.equal(buildSilenceTrimFilter(plan.keep), "aselect='between(t,0.380,1.320)+between(t,2.080,3.120)',asetpts=N/SR/TB,apad=pad_dur=0.15");
+
+  assert.equal(resolveTrimSilence({ mode: 'footage', trimSilence: true }), true);
+  assert.equal(resolveTrimSilence({ mode: 'footage', trim_silence: true }), true);
+  assert.equal(resolveTrimSilence({ mode: 'faceless', trimSilence: true }), false);
+  assert.equal(resolveTrimSilence({ mode: 'footage' }), false);
+});
+
+test('renderStoryboard trimSilence removes trailing dead air from footage voiceover and keeps captions in sync', async () => {
+  const outDir = join(tmpdir(), `trim-silence-${Date.now()}`);
+  mkdirSync(outDir, { recursive: true });
+  const voiceMp3 = join(outDir, 'voice.mp3');
+  const clipPath = join(outDir, 'clip.mp4');
+  // 0.8 s of tone followed by 1.6 s of silence = 2.4 s of "voiceover".
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.8', '-af', 'apad=pad_dur=1.6', '-q:a', '4', voiceMp3], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=0x225533:s=540x960:r=30', '-t', '3', '-pix_fmt', 'yuv420p', clipPath], { encoding: 'utf8' }).status, 0);
+  const voiceB64 = readFileSync(voiceMp3).toString('base64');
+  const chars = ['H', 'e', 'l', 'l', 'o', ' ', 'Y', 'X', 'E'];
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      audio_base64: voiceB64,
+      alignment: {
+        characters: chars,
+        character_start_times_seconds: chars.map((_, i) => 0.05 + i * 0.08),
+        character_end_times_seconds: chars.map((_, i) => 0.13 + i * 0.08),
+      },
+    }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const prevBase = process.env.ELEVENLABS_API_BASE;
+  const prevKey = process.env.ELEVENLABS_API_KEY;
+  try {
+    process.env.ELEVENLABS_API_BASE = `http://127.0.0.1:${server.address().port}/v1`;
+    process.env.ELEVENLABS_API_KEY = 'xi-trim-test-key';
+    const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...base,
+      mode: 'footage',
+      trimSilence: true,
+      scenes: [{ ...base.scenes[0], script: 'Hello YXE', video_clip: clipPath, seconds: 2, media: { kind: 'footage', layout: 'full' } }],
+      target_seconds: 5,
+      voice: { provider: 'elevenlabs', voice_id: 'v_trim', draft: false },
+    };
+    const sp = resolveStyleProfile('preset:aisa-tech');
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile: sp, outDir: join(outDir, 'render') });
+    assert.equal(manifest.silence_trim.enabled, true);
+    assert.equal(manifest.silence_trim.scenes_trimmed, 1);
+    assert.ok(manifest.silence_trim.removed_s > 1.0, `removed ${manifest.silence_trim.removed_s}s`);
+    assert.ok(manifest.duration_s < 1.8, `trimmed duration ${manifest.duration_s}s`);
+    assert.ok(manifest.duration_s > 0.7);
+    // Captions still render against the trimmed timeline.
+    assert.equal(existsSync(join(outDir, 'render', '_work', 'scene-1-ov-0.png')), true);
+    const concat = readFileSync(join(outDir, 'render', '_work', 'scene-1-captions.txt'), 'utf8');
+    const total = [...concat.matchAll(/duration ([0-9.]+)/g)].reduce((s, m) => s + Number(m[1]), 0);
+    assert.ok(total < 1.8, `caption timeline ${total}s should match trimmed audio`);
+  } finally {
+    if (prevBase === undefined) delete process.env.ELEVENLABS_API_BASE;
+    else process.env.ELEVENLABS_API_BASE = prevBase;
+    if (prevKey === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = prevKey;
+    server.close();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('renderStoryboard composites HeyGen avatar A-roll (full) and avatar PiP bubble over a B-roll still with ducked music', async () => {
+  const outDir = join(tmpdir(), `avatar-render-${Date.now()}`);
+  mkdirSync(outDir, { recursive: true });
+  const avatarClip = join(outDir, 'heygen-master.mp4');
+  const brollJpg = join(outDir, 'broll.jpg');
+  const musicMp3 = join(outDir, 'music.mp3');
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=0x8844aa:s=360x640:r=25', '-t', '5', '-pix_fmt', 'yuv420p', avatarClip], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=0x114422:s=540x960', '-frames:v', '1', brollJpg], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=6', '-q:a', '9', musicMp3], { encoding: 'utf8' }).status, 0);
+  try {
+    const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...base,
+      mode: 'avatar',
+      avatar_video_path: avatarClip,
+      music_path: musicMp3,
+      character: { name: 'Hasan', provider: 'heygen', heygen_avatar_id: 'av_twin', likeness_confirmed: true },
+      scenes: [
+        { ...base.scenes[0], n: 1, script: 'Avatar on camera', seconds: 1.5, media: { kind: 'avatar', layout: 'full' } },
+        { ...base.scenes[0], n: 2, script: 'Cutaway with bubble', seconds: 1.5, background_image: brollJpg, media: { kind: 'still', layout: 'pip' } },
+      ],
+      target_seconds: 5,
+      voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+    };
+    assert.deepEqual(validateStoryboardContract(sb), []);
+    const sp = resolveStyleProfile('preset:realtor-trust');
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile: sp, outDir: join(outDir, 'render') });
+    assert.equal(manifest.avatar.enabled, true);
+    assert.equal(manifest.avatar.provider, 'heygen');
+    assert.equal(manifest.avatar.character, 'Hasan');
+    assert.equal(manifest.avatar.likeness_confirmed, true);
+    assert.equal(manifest.avatar.synthetic_disclosure, true);
+    assert.deepEqual(manifest.avatar.scenes, [1, 2]);
+    assert.equal(manifest.frame0_clean, true);
+    assert.equal(existsSync(manifest.video_path), true);
+    const probed = probeVideo(manifest.video_path);
+    assert.equal(probed.width, 1080);
+    assert.equal(probed.height, 1920);
+    assert.ok(probed.duration > 2);
+    assert.equal(existsSync(join(outDir, 'render', '_work', 'pip-mask.png')), true);
+    assert.equal(existsSync(join(outDir, 'render', '_work', 'scene-1.mp4')), true);
+    assert.equal(existsSync(join(outDir, 'render', '_work', 'scene-2.mp4')), true);
+    // Scene 2 overlay carries the PiP ring because the avatar bubble was wired in.
+    const ov2 = readFileSync(join(outDir, 'render', '_work', 'scene-2-captions.txt'), 'utf8');
+    assert.ok(ov2.includes('scene-2-ov-base.png'));
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('renderStoryboard avatar mode fails with AVATAR_MEDIA_MISSING (heygen, no master) and KEY_MISSING (fal, no FAL_KEY)', async () => {
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const sp = resolveStyleProfile('preset:realtor-trust');
+  const outDir = join(tmpdir(), `avatar-missing-${Date.now()}`);
+  mkdirSync(outDir, { recursive: true });
+  const prevFal = process.env.FAL_KEY;
+  delete process.env.FAL_KEY;
+  try {
+    const heygenNoMaster = {
+      ...base,
+      mode: 'avatar',
+      character: { name: 'Hasan', provider: 'heygen', heygen_avatar_id: 'av_twin', likeness_confirmed: true },
+      scenes: [{ ...base.scenes[0], script: 'No master', seconds: 1.5, media: { kind: 'avatar', layout: 'full' } }],
+      voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+    };
+    await assert.rejects(
+      () => renderStoryboard({ storyboard: heygenNoMaster, styleProfile: sp, outDir: join(outDir, 'hg') }),
+      (err) => err?.code === 'AVATAR_MEDIA_MISSING' && /avatar_video_path/.test(err.message),
+    );
+    const falNoKey = {
+      ...heygenNoMaster,
+      character: { name: 'Hasan', provider: 'fal', ref_asset_ids: ['ast_selfie'], likeness_confirmed: true },
+    };
+    await assert.rejects(
+      () => renderStoryboard({ storyboard: falNoKey, styleProfile: sp, outDir: join(outDir, 'fal') }),
+      (err) => err?.code === 'KEY_MISSING' && /FAL_KEY/.test(err.message),
+    );
+    // Fails before any cover/voice work is spent.
+    assert.equal(existsSync(join(outDir, 'fal', 'cover.jpg')), false);
+  } finally {
+    if (prevFal === undefined) delete process.env.FAL_KEY;
+    else process.env.FAL_KEY = prevFal;
     rmSync(outDir, { recursive: true, force: true });
   }
 });
