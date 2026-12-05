@@ -1466,3 +1466,27 @@ test('checkMemoryHeadroom fails closed on malformed or failing probes without Na
   assert.equal(linuxZeroTotal.ok, false);
   assert.equal(Number.isNaN(linuxZeroTotal.freePct), false);
 });
+
+test('runOnce rejects an unsafe job_id from the claim before touching disk', async () => {
+  for (const job_id of ['../../escape', '/abs/path', '..', '', 'a/b', undefined]) {
+    let renderCalled = false;
+    const fetchFn = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ job_id, storyboard: {}, style_profile: {} }),
+    });
+    await assert.rejects(
+      () => runOnce({
+        serverUrl: 'https://api.zara.example',
+        token: 'tok_runner_test_123456',
+        workRoot: join(REPO_ROOT, '.tmp-jobid-test-never-created'),
+        renderFn: () => { renderCalled = true; },
+        fetchFn,
+        logFn: () => {},
+      }),
+      (err) => err?.code === 'INVALID_JOB_ID',
+      `expected INVALID_JOB_ID for ${JSON.stringify(job_id)}`,
+    );
+    assert.equal(renderCalled, false);
+  }
+});

@@ -718,6 +718,10 @@ export async function runOnce({
     proxy_token: proxyToken,
     media: claimMedia,
   } = claim;
+  // job_id becomes a folder under workRoot and a path segment in every job URL, so it must be a plain label.
+  if (typeof job_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(job_id)) {
+    throw Object.assign(new Error('INVALID_JOB_ID: claim returned an unsafe or missing job_id'), { code: 'INVALID_JOB_ID' });
+  }
   const resolvedBusinessId = businessId || storyboard?.business_id;
 
   let currentState = 'claimed';
