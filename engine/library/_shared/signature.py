@@ -51,12 +51,38 @@ def rgb(value, fallback):
     if value is None:
         return fallback
     if isinstance(value, (tuple, list)):
-        return tuple(int(c) for c in value[:3])
-    hexa = str(value).lstrip('#')
-    return tuple(int(hexa[k:k + 2], 16) for k in range(0, 6, 2))
+        if len(value) < 3:
+            return fallback
+        try:
+            parts = []
+            for c in value[:3]:
+                v = float(c)
+                if not math.isfinite(v):
+                    return fallback
+                parts.append(max(0, min(255, int(round(v)))))
+            return tuple(parts)
+        except (TypeError, ValueError):
+            return fallback
+    hexa = str(value).strip().lstrip('#')
+    if len(hexa) == 3 and all(ch in '0123456789abcdefABCDEF' for ch in hexa):
+        hexa = ''.join(ch * 2 for ch in hexa)
+    if len(hexa) != 6:
+        return fallback
+    try:
+        return tuple(int(hexa[k:k + 2], 16) for k in range(0, 6, 2))
+    except ValueError:
+        return fallback
 def _rgbf(img): return img[..., ::-1].astype(np.float32) / 255           # BGR uint8 -> RGB float, the working space
 def _out(f): return np.clip(np.rint(f[..., ::-1] * 255), 0, 255).astype(np.uint8)
-def _secs(o, default): return max(.05, float(o.get('seconds', default)))
+def _secs(o, default):
+    raw = (o or {}).get('seconds', default) if isinstance(o, dict) else default
+    try:
+        v = float(default) if raw is None else float(raw)
+    except (TypeError, ValueError):
+        v = float(default)
+    if not math.isfinite(v):
+        v = float(default)
+    return max(.05, v)
 def _yes(v): return str(v).lower() in ('1', 'true', 'yes')
 
 
@@ -124,16 +150,27 @@ def camera(f, m, face, zoom, cx, cy):
 @lru_cache(maxsize=256)
 def _glyphs(s, font, size, border):
     """Coverage (float 0..1) of s drawn white on black by FFmpeg, uncropped, at a fixed origin."""
+    s = '' if s is None else str(s)
     size = max(6, int(size)); border = max(0, int(border)); pad = border + size // 3 + 4
-    Wc, Hc = int(size * (len(s) * .95 + 1)) + 2 * pad, int(size * 1.7) + 2 * pad
+    Wc, Hc = max(2, int(size * (len(s) * .95 + 1)) + 2 * pad), max(2, int(size * 1.7) + 2 * pad)
+    if not s:
+        return np.zeros((Hc, Wc), np.float32)
     with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, encoding='utf-8') as t: t.write(s); name = t.name
     try:
         vf = (f"drawtext=fontfile='{FONTS / font}':textfile='{name}':fontsize={size}:fontcolor=white"
               f":borderw={border}:bordercolor=white:x={pad}:y={pad}")
-        raw = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c=black:s={Wc}x{Hc}', '-vf', vf, '-frames:v', '1',
-                              '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], capture_output=True, check=True).stdout
-    finally: os.unlink(name)
-    return np.frombuffer(raw, np.uint8).reshape(Hc, Wc).astype(np.float32) / 255
+        try:
+            raw = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c=black:s={Wc}x{Hc}', '-vf', vf, '-frames:v', '1',
+                                  '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], capture_output=True, check=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            return np.zeros((Hc, Wc), np.float32)
+    finally:
+        try: os.unlink(name)
+        except OSError: pass
+    need = Hc * Wc
+    if len(raw) < need:
+        return np.zeros((Hc, Wc), np.float32)
+    return np.frombuffer(raw[:need], np.uint8).reshape(Hc, Wc).astype(np.float32) / 255
 
 
 def text(s, size, font='Inter-ExtraBold.ttf', fill=(255, 255, 255), stroke=0, stroke_fill=(22, 22, 24), shadow=0, pad=None):
@@ -180,8 +217,11 @@ def rounded(L, r):
 def place(f, L, cx, cy, scale=1.0, rot=0.0, alpha=1.0, behind=None):
     """Composite layer L (RGBA) onto picture f in place, centred on (cx, cy), scaled, rotated (degrees, counter-clockwise).
     behind: a person mask; the layer is hidden wherever the person is."""
+    if f is None or L is None or f.ndim < 2 or L.ndim < 2: return
+    if not all(math.isfinite(float(v)) for v in (cx, cy, scale, rot, alpha)): return
     if scale <= .01 or alpha <= .003: return
     H, W = f.shape[:2]; h, w = L.shape[:2]
+    if H <= 0 or W <= 0 or h <= 0 or w <= 0: return
     M = cv2.getRotationMatrix2D((w / 2, h / 2), rot, scale); M[:, 2] += (cx - w / 2, cy - h / 2)
     corners = np.array([[0, 0, 1], [w, 0, 1], [0, h, 1], [w, h, 1]], np.float32) @ M.T
     x0, y0 = int(max(0, math.floor(corners[:, 0].min()))), int(max(0, math.floor(corners[:, 1].min())))
@@ -650,25 +690,39 @@ RF_BW, RF_BH = 360, 640                                                     # ev
 def _frames(path):
     """A clip decoded once at card size, 15 fps, cover-cropped (RGB uint8, n x RF_BH x RF_BW x 3)."""
     frame_bytes = RF_BW * RF_BH * 3
+    if not path or not os.path.isfile(str(path)):
+        return np.zeros((1, RF_BH, RF_BW, 3), np.uint8)
     fit = f'fps=15,scale={RF_BW}:{RF_BH}:force_original_aspect_ratio=increase,crop={RF_BW}:{RF_BH}'
     decode = ['ffmpeg', '-v', 'error', '-i', path, '-vf', fit, '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1']
-    data = subprocess.run(decode, capture_output=True, check=True).stdout
+    try:
+        data = subprocess.run(decode, capture_output=True, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return np.zeros((1, RF_BH, RF_BW, 3), np.uint8)
     count = len(data) // frame_bytes
+    if count <= 0:
+        return np.zeros((1, RF_BH, RF_BW, 3), np.uint8)
     return np.frombuffer(data[:count * frame_bytes], np.uint8).reshape(count, RF_BH, RF_BW, 3)
 
 
 @lru_cache(maxsize=32)
 def _image(path):
+    if not path or not os.path.isfile(str(path)):
+        return np.zeros((RF_BH, RF_BW, 3), np.float32)
     im = cv2.imread(path, cv2.IMREAD_COLOR)
+    if im is None or im.size == 0:
+        return np.zeros((RF_BH, RF_BW, 3), np.float32)
     return _cover(im[..., ::-1].astype(np.float32) / 255, RF_BW, RF_BH)
 
 
 def _cover(f, w, h):
     """f (float) cover-scaled and centre-cropped to w x h."""
-    H, W = f.shape[:2]; s = max(w / W, h / H)
-    big = cv2.resize(f, (max(int(w), int(round(W * s))), max(int(h), int(round(H * s)))), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
-    l, t = (big.shape[1] - int(w)) // 2, (big.shape[0] - int(h)) // 2
-    return big[t:t + int(h), l:l + int(w)]
+    w_i, h_i = max(1, int(w)), max(1, int(h))
+    if f is None or f.ndim < 2 or f.shape[0] <= 0 or f.shape[1] <= 0:
+        return np.zeros((h_i, w_i, 3), np.float32)
+    H, W = f.shape[:2]; s = max(w_i / W, h_i / H)
+    big = cv2.resize(f, (max(w_i, int(round(W * s))), max(h_i, int(round(H * s)))), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+    l, t = (big.shape[1] - w_i) // 2, (big.shape[0] - h_i) // 2
+    return big[t:t + h_i, l:l + w_i]
 
 
 def _title(path):

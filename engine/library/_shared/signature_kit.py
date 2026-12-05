@@ -104,16 +104,28 @@ def _kglyphs(s, font, size):
     """Coverage of s at a fixed baseline: rows [0, 1.3 * size) span ascender to descender whatever the letters,
     columns cropped to the ink (2 px margin). (array, ink left offset)."""
     import subprocess, tempfile
+    s = '' if s is None else str(s)
     size = max(6, int(size)); pad = size // 3 + 4
-    Wc, Hc = int(size * (len(s) * .95 + 1)) + 2 * pad, int(size * 1.7) + 2 * pad
+    rows_h = max(1, int(size * 1.3))
+    if not s:
+        return np.zeros((rows_h, 2), np.float32)
+    Wc, Hc = max(2, int(size * (len(s) * .95 + 1)) + 2 * pad), max(rows_h + pad, int(size * 1.7) + 2 * pad)
     with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, encoding='utf-8') as t: t.write(s); name = t.name
     try:
         vf = f"drawtext=fontfile='{FONTS / font}':textfile='{name}':fontsize={size}:fontcolor=white:expansion=none:x={pad}:y={pad}:y_align=font"
-        raw = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c=black:s={Wc}x{Hc}', '-vf', vf, '-frames:v', '1',
-                              '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], capture_output=True, check=True).stdout
-    finally: os.unlink(name)
-    g = np.frombuffer(raw, np.uint8).reshape(Hc, Wc).astype(np.float32) / 255
-    g = g[pad:pad + int(size * 1.3)]
+        try:
+            raw = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c=black:s={Wc}x{Hc}', '-vf', vf, '-frames:v', '1',
+                                  '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], capture_output=True, check=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            return np.zeros((rows_h, 2), np.float32)
+    finally:
+        try: os.unlink(name)
+        except OSError: pass
+    need = Hc * Wc
+    if len(raw) < need:
+        return np.zeros((rows_h, 2), np.float32)
+    g = np.frombuffer(raw[:need], np.uint8).reshape(Hc, Wc).astype(np.float32) / 255
+    g = g[pad:pad + rows_h]
     xs = np.nonzero(g.max(axis=0) > .02)[0]
     if not len(xs): return np.zeros((g.shape[0], 2), np.float32)
     return np.ascontiguousarray(g[:, max(0, xs[0] - 2):xs[-1] + 3])
@@ -139,11 +151,16 @@ def tracked(s, size, font, fill, track=.32):
 
 def put(L, T, x, y, anchor='lm', alpha=1.0):
     """Composite layer T onto layer L. anchor: l/m/r horizontally, m (middle) or t (top) vertically."""
-    h, w = T.shape[:2]
-    x0 = x if anchor[0] == 'l' else x - w / 2 if anchor[0] == 'm' else x - w
-    y0 = y - h / 2 if anchor[1] == 'm' else y
+    if L is None or T is None or L.ndim < 2 or T.ndim < 2: return
+    if not all(math.isfinite(float(v)) for v in (x, y, alpha)) or alpha <= 0: return
+    h, w = T.shape[:2]; H_, W_ = L.shape[:2]
+    if h <= 0 or w <= 0 or H_ <= 0 or W_ <= 0: return
+    ah = anchor[0] if isinstance(anchor, str) and len(anchor) >= 1 else 'l'
+    av = anchor[1] if isinstance(anchor, str) and len(anchor) >= 2 else 'm'
+    x0 = x if ah == 'l' else x - w / 2 if ah == 'm' else x - w
+    y0 = y - h / 2 if av == 'm' else y
     x0, y0 = int(round(x0)), int(round(y0))
-    H_, W_ = L.shape[:2]; ax, ay, bx, by = max(0, x0), max(0, y0), min(W_, x0 + w), min(H_, y0 + h)
+    ax, ay, bx, by = max(0, x0), max(0, y0), min(W_, x0 + w), min(H_, y0 + h)
     if bx <= ax or by <= ay: return
     sub = T[ay - y0:by - y0, ax - x0:bx - x0]
     _over(L[ay:by, ax:bx], sub[..., :3], sub[..., 3] * alpha)
@@ -170,31 +187,51 @@ def _idle(lt, W, H, seed=0, amp=1.0):
 
 
 # ---------- media: reels / covers / the clip itself ----------
+def _is_safe_media_path(p):
+    if not p or '..' in os.path.normpath(p).split(os.sep):
+        return False
+    ext = p.lower().rsplit('.', 1)[-1] if '.' in p else ''
+    return ext in (RF_VIDEO + RF_IMAGE) and os.path.isfile(p)
+
+
 def _media(o, key='clips'):
     """Paths from props[key] (a folder, one file, a list, or paths split with |); the sample reels by default."""
+    o = o if isinstance(o, dict) else {}
     v = o.get(key) or o.get('images')
     if isinstance(v, (list, tuple)): paths = [str(x) for x in v]
     elif v and '|' in str(v): paths = [x.strip() for x in str(v).split('|') if x.strip()]
     elif v and os.path.isfile(str(v)): paths = [str(v)]
     else:
         folder = str(v) if v else str(REELS)
+        if '..' in os.path.normpath(folder).split(os.sep):
+            return []
         paths = sorted(os.path.join(folder, n) for n in os.listdir(folder) if n.lower().rsplit('.', 1)[-1] in RF_VIDEO + RF_IMAGE) if os.path.isdir(folder) else []
-    return [p for p in paths if os.path.isfile(p)]
+    return [p for p in paths if _is_safe_media_path(p)]
 
 
 def _still(path, t=1.0):
     """One picture (RGB float, 360 x 640 cover crop) of a video at t seconds, or an image."""
-    if path.lower().rsplit('.', 1)[-1] in RF_VIDEO:
-        arr = _frames(path); return arr[int(t * 15) % len(arr)].astype(np.float32) / 255
+    if not path or not os.path.isfile(str(path)):
+        return np.zeros((S.RF_BH, S.RF_BW, 3), np.float32)
+    t_val = float(t) if math.isfinite(float(t)) else 0.0
+    if str(path).lower().rsplit('.', 1)[-1] in RF_VIDEO:
+        arr = _frames(path)
+        if arr is None or len(arr) == 0:
+            return np.zeros((S.RF_BH, S.RF_BW, 3), np.float32)
+        return arr[int(max(0.0, t_val) * 15) % len(arr)].astype(np.float32) / 255
     return _image(path)
 
 
 def _crop(src, w, h, top=.5):
     """src (float RGB) cover-scaled to w x h, cropped at `top` (0 = top edge, .5 = centre)."""
-    H, W = src.shape[:2]; s = max(w / W, h / H)
-    big = cv2.resize(src, (max(int(w), int(round(W * s)) + 1), max(int(h), int(round(H * s)) + 1)), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
-    l, t = (big.shape[1] - int(w)) // 2, int((big.shape[0] - int(h)) * top)
-    return big[t:t + int(h), l:l + int(w)]
+    w_i, h_i = max(1, int(w)), max(1, int(h))
+    if src is None or src.ndim < 2 or src.shape[0] <= 0 or src.shape[1] <= 0:
+        return np.zeros((h_i, w_i, 3), np.float32)
+    top_k = clamp(float(top) if math.isfinite(float(top)) else .5, 0.0, 1.0)
+    H, W = src.shape[:2]; s = max(w_i / W, h_i / H)
+    big = cv2.resize(src, (max(w_i, int(round(W * s)) + 1), max(h_i, int(round(H * s)) + 1)), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+    l, t = max(0, (big.shape[1] - w_i) // 2), max(0, int((big.shape[0] - h_i) * top_k))
+    return big[t:t + h_i, l:l + w_i]
 
 
 def _rgba(im): return np.dstack([im, np.ones(im.shape[:2], np.float32)]).astype(np.float32)

@@ -51,6 +51,7 @@ function parseSwapMb(text) {
   const match = /used\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*([KMG])/i.exec(String(text || ''));
   if (!match) return null;
   const val = Number(match[1]);
+  if (!Number.isFinite(val) || val < 0) return null;
   const unit = match[2].toUpperCase();
   if (unit === 'G') return Math.round(val * 1024);
   if (unit === 'M') return Math.round(val);
@@ -64,53 +65,94 @@ export function checkMemoryHeadroom({
   spawnSyncFn = spawnSync,
   readFileSyncFn = readFileSync,
 } = {}) {
+  const safeMinFreePct = Number.isFinite(minFreePct) && minFreePct >= 0 && minFreePct <= 100 ? minFreePct : 20;
+  const safeMaxSwapMb = Number.isFinite(maxSwapMb) && maxSwapMb >= 0 ? maxSwapMb : 4608;
   let freePct = null;
   let swapUsedMb = null;
 
   if (platform === 'darwin') {
-    const mp = spawnSyncFn('memory_pressure', ['-Q'], { encoding: 'utf8', timeout: 3000 });
-    const mpOut = `${mp?.stdout || ''}\n${mp?.stderr || ''}`;
-    const pctMatch = /System-wide memory free percentage:\s*(\d+)%/i.exec(mpOut);
-    if (pctMatch) freePct = Number(pctMatch[1]);
+    try {
+      const mp = spawnSyncFn('memory_pressure', ['-Q'], { encoding: 'utf8', timeout: 3000 });
+      if (mp && (mp.status === 0 || mp.status === undefined || mp.status === null)) {
+        const mpOut = `${mp.stdout || ''}\n${mp.stderr || ''}`;
+        const pctMatch = /System-wide memory free percentage:\s*(\d+)%/i.exec(mpOut);
+        if (pctMatch) {
+          const parsed = Number(pctMatch[1]);
+          if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) freePct = parsed;
+        }
+      }
+    } catch {
+      freePct = null;
+    }
 
-    const sw = spawnSyncFn('sysctl', ['vm.swapusage'], { encoding: 'utf8', timeout: 3000 });
-    if (sw?.status === 0) swapUsedMb = parseSwapMb(sw.stdout);
+    try {
+      const sw = spawnSyncFn('sysctl', ['vm.swapusage'], { encoding: 'utf8', timeout: 3000 });
+      if (sw?.status === 0) swapUsedMb = parseSwapMb(sw.stdout);
+    } catch {
+      swapUsedMb = null;
+    }
+
+    if (freePct === null || !Number.isFinite(freePct) || swapUsedMb === null || !Number.isFinite(swapUsedMb)) {
+      return {
+        ok: false,
+        freePct,
+        swapUsedMb,
+        reason: 'memory probe unavailable or malformed (darwin)',
+      };
+    }
   } else if (platform === 'linux') {
     try {
       const info = String(readFileSyncFn('/proc/meminfo', 'utf8'));
       const num = (key) => {
         const m = new RegExp(`^${key}:\\s*(\\d+)\\s*kB`, 'm').exec(info);
-        return m ? Number(m[1]) : null;
+        if (!m) return null;
+        const parsed = Number(m[1]);
+        return Number.isFinite(parsed) ? parsed : null;
       };
       const memTotal = num('MemTotal');
       const memAvail = num('MemAvailable') ?? num('MemFree');
       const swapTotal = num('SwapTotal');
       const swapFree = num('SwapFree');
-      if (memTotal && memAvail !== null) {
+      if (memTotal !== null && memTotal > 0 && memAvail !== null) {
         freePct = Math.round((memAvail / memTotal) * 100);
       }
       if (swapTotal !== null && swapFree !== null) {
         swapUsedMb = Math.round(Math.max(0, swapTotal - swapFree) / 1024);
       }
     } catch {
-      // Fall through as ok when /proc/meminfo is unavailable
+      freePct = null;
     }
-  }
-
-  if (freePct !== null && freePct < minFreePct) {
+    if (freePct === null || !Number.isFinite(freePct)) {
+      return {
+        ok: false,
+        freePct,
+        swapUsedMb,
+        reason: 'memory probe unavailable or malformed (/proc/meminfo)',
+      };
+    }
+  } else {
     return {
       ok: false,
-      freePct,
-      swapUsedMb,
-      reason: `free memory ${freePct}% below floor ${minFreePct}%`,
+      freePct: null,
+      swapUsedMb: null,
+      reason: `memory probe unsupported on platform '${platform}'`,
     };
   }
-  if (swapUsedMb !== null && swapUsedMb > maxSwapMb) {
+
+  if (freePct < safeMinFreePct) {
     return {
       ok: false,
       freePct,
       swapUsedMb,
-      reason: `swap used ${swapUsedMb} MiB exceeds cap ${maxSwapMb} MiB`,
+      reason: `free memory ${freePct}% below floor ${safeMinFreePct}%`,
+    };
+  }
+  if (swapUsedMb !== null && swapUsedMb > safeMaxSwapMb) {
+    return {
+      ok: false,
+      freePct,
+      swapUsedMb,
+      reason: `swap used ${swapUsedMb} MiB exceeds cap ${safeMaxSwapMb} MiB`,
     };
   }
   return { ok: true, freePct, swapUsedMb, reason: null };
@@ -140,6 +182,8 @@ export async function runDaemonLoop({
   logFn = console.log,
   signal,
 }) {
+  const safeIntervalMs = Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : 15_000;
+  const safeMaxBackoffMs = Number.isFinite(maxBackoffMs) && maxBackoffMs >= safeIntervalMs ? maxBackoffMs : Math.max(60_000, safeIntervalMs);
   const resolvedIds = parseBusinessIds({ businessIds, businessId });
   const targets = resolvedIds.length > 0 ? resolvedIds : [undefined];
   let cursor = 0;
@@ -148,9 +192,10 @@ export async function runDaemonLoop({
   let errorStreak = 0;
   let pausedForMemory = false;
   let lastVoiceSyncAt = 0;
-  const secrets = [token];
+  const secrets = [token].filter(Boolean);
 
   const maybeSyncVoices = async () => {
+    if (signal?.aborted) return;
     if (keyMode !== 'local' || resolvedIds.length === 0 || !syncVoicesFn) return;
     if (process.env.ZARA_RUNNER_SKIP_VOICE_SYNC === '1') return;
     const now = nowFn();
@@ -158,7 +203,7 @@ export async function runDaemonLoop({
     lastVoiceSyncAt = now;
     const elevenKey = readSecretFn('elevenlabs-api');
     if (!elevenKey) return;
-    secrets.push(elevenKey);
+    if (!secrets.includes(elevenKey)) secrets.push(elevenKey);
     try {
       await syncVoicesFn({
         serverUrl,
@@ -176,15 +221,16 @@ export async function runDaemonLoop({
   while (iterations < maxIterations && !signal?.aborted) {
     iterations++;
     await maybeSyncVoices();
+    if (signal?.aborted) break;
 
     const mem = memoryCheckFn ? memoryCheckFn() : { ok: true };
-    if (!mem.ok) {
+    if (!mem?.ok) {
       if (!pausedForMemory) {
         pausedForMemory = true;
-        logFn(`[zara-daemon] Pausing claim (RAM guard): ${mem.reason}`);
+        logFn(`[zara-daemon] Pausing claim (RAM guard): ${scrubSecrets(mem?.reason || 'unknown', secrets)}`);
       }
       if (iterations < maxIterations && !signal?.aborted) {
-        await sleepFn(intervalMs, signal);
+        await sleepFn(safeIntervalMs, signal);
       }
       continue;
     }
@@ -192,6 +238,7 @@ export async function runDaemonLoop({
       pausedForMemory = false;
       logFn(`[zara-daemon] RAM headroom restored (free ${mem.freePct ?? '?'}%, swap ${mem.swapUsedMb ?? '?'} MiB); resuming claims.`);
     }
+    if (signal?.aborted) break;
 
     const currentBusinessId = targets[cursor];
     cursor = (cursor + 1) % targets.length;
@@ -214,7 +261,7 @@ export async function runDaemonLoop({
       idleStreak = 0;
       const safe = scrubSecrets(err?.message || String(err), secrets);
       logFn(`[zara-daemon] Error (#${errorStreak}${currentBusinessId ? `, business ${currentBusinessId}` : ''}): ${safe}`);
-      const backoff = Math.min(maxBackoffMs, intervalMs * Math.pow(2, errorStreak - 1));
+      const backoff = Math.min(safeMaxBackoffMs, safeIntervalMs * Math.pow(2, Math.min(30, errorStreak - 1)));
       if (iterations < maxIterations && !signal?.aborted) {
         await sleepFn(backoff, signal);
       }
@@ -230,7 +277,7 @@ export async function runDaemonLoop({
     if (idleStreak >= targets.length) {
       idleStreak = 0;
       if (iterations < maxIterations && !signal?.aborted) {
-        await sleepFn(intervalMs, signal);
+        await sleepFn(safeIntervalMs, signal);
       }
     }
   }
