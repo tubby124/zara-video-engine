@@ -71,8 +71,16 @@ export function checkMemoryHeadroom({
   let swapUsedMb = null;
 
   if (platform === 'darwin') {
+    const runProbe = (cmd, fallbackPath, args) => {
+      const res = spawnSyncFn(cmd, args, { encoding: 'utf8', timeout: 3000 });
+      if (res?.error?.code === 'ENOENT' && fallbackPath) {
+        return spawnSyncFn(fallbackPath, args, { encoding: 'utf8', timeout: 3000 });
+      }
+      return res;
+    };
+
     try {
-      const mp = spawnSyncFn('memory_pressure', ['-Q'], { encoding: 'utf8', timeout: 3000 });
+      const mp = runProbe('memory_pressure', '/usr/bin/memory_pressure', ['-Q']);
       if (mp && (mp.status === 0 || mp.status === undefined || mp.status === null)) {
         const mpOut = `${mp.stdout || ''}\n${mp.stderr || ''}`;
         const pctMatch = /System-wide memory free percentage:\s*(\d+)%/i.exec(mpOut);
@@ -86,7 +94,7 @@ export function checkMemoryHeadroom({
     }
 
     try {
-      const sw = spawnSyncFn('sysctl', ['vm.swapusage'], { encoding: 'utf8', timeout: 3000 });
+      const sw = runProbe('sysctl', '/usr/sbin/sysctl', ['vm.swapusage']);
       if (sw?.status === 0) swapUsedMb = parseSwapMb(sw.stdout);
     } catch {
       swapUsedMb = null;
