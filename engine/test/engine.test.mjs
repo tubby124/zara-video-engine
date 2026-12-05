@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import './render-scene-modular.test.mjs';
+import './review-modular.test.mjs';
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
