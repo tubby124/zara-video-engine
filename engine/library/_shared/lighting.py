@@ -172,15 +172,6 @@ def _add(out, s, glow):
     return 1 - (1 - np.clip(out, 0, 1)) * (1 - g)
 
 
-def _gobo_rects(s, rects, angle, soft):
-    """Hard light through openings (windows, blinds): rects in 0..1 frame space, sheared by angle."""
-    m = np.zeros((s.h, s.w), np.float32)
-    for x0, y0, x1, y1 in rects:
-        k = math.tan(math.radians(angle)); pts = np.array([[x0, y0], [x1, y0], [x1 + k * (y1 - y0), y1], [x0 + k * (y1 - y0), y1]]) * [s.w, s.h]
-        cv2.fillPoly(m, [pts.astype(np.int32)], 1)
-    return cv2.GaussianBlur(m, (0, 0), max(.5, s.w * soft))
-
-
 def _leaves(s, scale, seed):
     """Dappled light through leaves: thresholded smooth noise."""
     rng = np.random.default_rng(seed); n = rng.random((max(2, int(s.h / scale)), max(2, int(s.w / scale)))).astype(np.float32)

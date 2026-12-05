@@ -113,7 +113,6 @@ vec3 transition(vec2 uv) {
   return BG * (1. - VIGNETTE * smoothstep(.25, .75, length(uv - .5))) + GRID * (.05 * line + .02) * fade;
 }
 '''
-BACKDROP_FRAG = PIXEL_HEAD + BACKDROP
 
 PIXEL = {}
 
@@ -361,7 +360,6 @@ void main() {
   gl_Position = vec4(v.pos.x / ratio * CAM, v.pos.y * CAM, (depth * (FAR + NEAR) - 2. * FAR * NEAR) / (FAR - NEAR), depth);
 }
 '''
-MESH_VERT_HEAD = COMMON + MESH_VERT_BODY
 MESH_FRAG_BODY = '''
 uniform sampler2D texA; uniform sampler2D texB;
 uniform float cull;          // 1: tiles are one-sided
@@ -378,7 +376,6 @@ void main() {
   fragColor = vec4(clamp(c, 0., 1.).bgr, v_alpha);
 }
 '''
-MESH_FRAG = COMMON + MESH_FRAG_BODY
 
 # name -> (displace GLSL, tiles across, tile subdivisions (x, y), layers [(layer, depth-tested)], one-sided)
 # Rows are chosen so tiles are roughly square, unless `rows` is given. A layer that is not
