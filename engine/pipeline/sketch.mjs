@@ -10,7 +10,7 @@ import {spawnSync} from 'node:child_process';
 import {copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {buildTimeline, checkStoryboard, describe, faceInFrame, DEFAULT_FORMAT} from './timeline.js';
+import {buildTimeline, checkStoryboard, faceInFrame, DEFAULT_FORMAT} from './timeline.js';
 import {root, readLibrary, libraryOf, readStoryboard, readVoice} from './check.mjs';
 import {openDraft} from './browser.mjs';
 import {combineFootage} from './combine.mjs';
