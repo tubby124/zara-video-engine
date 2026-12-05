@@ -10,6 +10,8 @@ import { writeCapabilities } from '../bin/capabilities.mjs';
 import { validateStoryboardContract, resolveStyleProfile } from '../bin/contract-check.mjs';
 import {
   ASPECT_DIMENSIONS,
+  CAPTION_PRESETS,
+  HOOK_PUNCH_IN,
   buildCaptionOverlayHtml,
   buildCoverHtml,
   buildSceneHtml,
@@ -23,7 +25,9 @@ import {
   planSilenceTrim,
   renderStoryboard,
   resolveAspectDimensions,
+  resolveCaptionChunking,
   resolveCaptionPosition,
+  resolveCaptionPreset,
   resolveFootageTrim,
   resolveHighlightColor,
   resolvePipGeometry,
@@ -929,7 +933,7 @@ test('faceless backdrop card drops raw visual prompt text; caption overlay honor
 
   const highlighted = buildCaptionOverlayHtml({ scene, totalScenes: 2, storyboard: { ...base, highlightColor: '#12AB34' }, styleProfile: sp, chunkWords: words, activeWordIndex: 0 });
   assert.ok(/\.word\.active \{[^}]*color: #12AB34;/.test(highlighted));
-  assert.ok(/\.word\.active \{[^}]*border: 3px solid #12AB34;/.test(highlighted));
+  assert.ok(/\.word\.active \{[^}]*transform: scale\(1\.08\);/.test(highlighted));
   assert.ok(highlighted.includes('<span class="word active">HELLO</span>'));
   const noHeadline = buildCaptionOverlayHtml({ scene, totalScenes: 2, storyboard: base, styleProfile: sp, chunkWords: words, activeWordIndex: 0, showHeadline: false });
   assert.equal(noHeadline.includes('class="headline-pill"'), false);
@@ -1185,6 +1189,173 @@ test('renderStoryboard avatar mode fails with AVATAR_MEDIA_MISSING (heygen, no m
   } finally {
     if (prevFal === undefined) delete process.env.FAL_KEY;
     else process.env.FAL_KEY = prevFal;
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveCaptionPreset follows storyboard -> style -> styleProfile -> clean_outline and sizes chunks per preset', () => {
+  const sp = resolveStyleProfile('preset:comic-pop');
+  assert.deepEqual([...CAPTION_PRESETS], ['hormozi_pill', 'clean_outline', 'glass_bar', 'minimal']);
+  assert.equal(resolveCaptionPreset({}, sp), 'clean_outline');
+  assert.equal(resolveCaptionPreset({ captionPreset: 'hormozi_pill' }, sp), 'hormozi_pill');
+  assert.equal(resolveCaptionPreset({ caption_preset: 'Glass-Bar' }, sp), 'glass_bar');
+  assert.equal(resolveCaptionPreset({ style: { captionPreset: 'minimal' } }, sp), 'minimal');
+  assert.equal(resolveCaptionPreset({}, { ...sp, captions: { ...sp.captions, preset: 'glass_bar' } }), 'glass_bar');
+  // storyboard wins over the style profile; unknown values fall back safely.
+  assert.equal(resolveCaptionPreset({ captionPreset: 'hormozi_pill' }, { ...sp, captions: { ...sp.captions, preset: 'minimal' } }), 'hormozi_pill');
+  assert.equal(resolveCaptionPreset({ captionPreset: 'karaoke_rainbow' }, sp), 'clean_outline');
+  assert.equal(resolveCaptionPreset(null, null), 'clean_outline');
+
+  assert.deepEqual(resolveCaptionChunking('hormozi_pill'), { maxWords: 3, maxChars: 16 });
+  assert.deepEqual(resolveCaptionChunking('clean_outline'), { maxWords: 3, maxChars: 22 });
+  assert.deepEqual(resolveCaptionChunking('glass_bar'), { maxWords: 3, maxChars: 22 });
+  assert.deepEqual(resolveCaptionChunking('minimal'), { maxWords: 5, maxChars: 34 });
+  const words = 'Stop scrolling this changes how you sell homes forever'.split(' ').map((text, i) => ({ text, start: i * 0.3, end: i * 0.3 + 0.28 }));
+  const hormozi = resolveCaptionChunking('hormozi_pill');
+  for (const chunk of groupWordsIntoChunks(words, hormozi.maxWords, hormozi.maxChars)) {
+    assert.ok(chunk.length >= 1 && chunk.length <= 3, `hormozi chunk has ${chunk.length} words`);
+  }
+});
+
+test('buildCaptionOverlayHtml renders 4 distinct viral caption presets and honors position + aspect per preset', () => {
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const sp = resolveStyleProfile('preset:comic-pop');
+  const scene = { ...base.scenes[0], on_screen_text: 'Hook Line' };
+  const words = [{ text: 'STOP' }, { text: 'SCROLLING' }];
+  const render = (extra, activeWordIndex = 0) => buildCaptionOverlayHtml({
+    scene, totalScenes: 3, storyboard: { ...base, ...extra }, styleProfile: sp, chunkWords: words, activeWordIndex,
+  });
+  const activeBlock = (html) => {
+    const m = /\.word\.active \{[^}]*\}/.exec(html);
+    assert.ok(m, 'missing .word.active block');
+    return m[0];
+  };
+  const wordBlock = (html) => {
+    const m = /\n  \.word \{[^}]*\}/.exec(html);
+    assert.ok(m, 'missing .word block');
+    return m[0];
+  };
+  const lineBlock = (html) => {
+    const m = /\.caption-line \{[^}]*\}/.exec(html);
+    assert.ok(m, 'missing .caption-line block');
+    return m[0];
+  };
+
+  // hormozi_pill: uppercase words, active word in a tilted neon pill with dark/light contrast text.
+  const hormozi = render({ captionPreset: 'hormozi_pill' });
+  assert.ok(hormozi.includes('data-preset="hormozi_pill"'));
+  assert.ok(lineBlock(hormozi).includes('text-transform: uppercase;'));
+  const hormoziActive = activeBlock(hormozi);
+  assert.ok(hormoziActive.includes(`background: ${sp.captions.highlight_color};`));
+  assert.ok(hormoziActive.includes('transform: scale(1.10) rotate(-1.5deg);'));
+  assert.ok(hormoziActive.includes('border-radius: 14px;'));
+  assert.ok(hormoziActive.includes('padding: 4px 14px;'));
+  assert.ok(/color: (#0b0b0e|#ffffff);/.test(hormoziActive), 'pill text is a high-contrast neutral');
+  assert.ok(hormoziActive.includes('box-shadow:'));
+  assert.ok(hormozi.includes('<span class="word active">STOP</span>'));
+
+  // clean_outline: white uppercase with a 4px black stroke, colored active word scaled 1.08.
+  const clean = render({ captionPreset: 'clean_outline' });
+  assert.ok(clean.includes('data-preset="clean_outline"'));
+  const cleanWord = wordBlock(clean);
+  assert.ok(cleanWord.includes('color: #ffffff;'));
+  assert.ok(cleanWord.includes('-webkit-text-stroke: 4px #000000;'));
+  assert.ok((cleanWord.match(/rgba\(0, 0, 0/g) || []).length >= 2, 'multi-layer drop shadow');
+  const cleanActive = activeBlock(clean);
+  assert.ok(cleanActive.includes(`color: ${sp.captions.highlight_color};`), 'legible preset highlight colors the active word');
+  assert.ok(cleanActive.includes('transform: scale(1.08);'));
+  assert.equal(render({}).includes('data-preset="clean_outline"'), true, 'clean_outline is the default preset');
+  const explicit = render({ captionPreset: 'clean_outline', highlightColor: '#12AB34' });
+  assert.ok(activeBlock(explicit).includes('color: #12AB34;'));
+
+  // glass_bar: frosted dark rounded bar with a crisp highlight-colored active word.
+  const glass = render({ captionPreset: 'glass_bar' }, 1);
+  assert.ok(glass.includes('data-preset="glass_bar"'));
+  const glassLine = lineBlock(glass);
+  assert.ok(glassLine.includes('background: rgba(12, 12, 16, 0.78);'));
+  assert.ok(glassLine.includes('border: 1px solid rgba(255,255,255,0.16);'));
+  assert.ok(glassLine.includes('border-radius: 18px;'));
+  assert.ok(glassLine.includes('padding: 12px 24px;'));
+  assert.ok(activeBlock(glass).includes(`color: ${sp.captions.highlight_color};`));
+  assert.ok(glass.includes('<span class="word active">SCROLLING</span>'));
+
+  // minimal: editorial sentence case, subtle shadow, active word only shifts color.
+  const minimal = render({ captionPreset: 'minimal' });
+  assert.ok(minimal.includes('data-preset="minimal"'));
+  assert.ok(lineBlock(minimal).includes('text-transform: none;'));
+  assert.ok(lineBlock(minimal).includes(`font-family: "${sp.fonts.text}"`));
+  assert.ok(wordBlock(minimal).includes('text-shadow:'));
+  const minimalActive = activeBlock(minimal);
+  assert.ok(minimalActive.includes('transform: none;'));
+  assert.ok(minimalActive.includes(`color: ${sp.captions.highlight_color};`));
+  assert.ok(/\.caption-stage \{[^}]*bottom: \d+px;/.test(minimal), 'minimal defaults to the bottom safe zone');
+
+  // Every preset produces different caption CSS and respects top / center / bottom plus all 4 aspects.
+  const signatures = new Set(CAPTION_PRESETS.map((p) => lineBlock(render({ captionPreset: p })) + activeBlock(render({ captionPreset: p }))));
+  assert.equal(signatures.size, 4);
+  for (const preset of CAPTION_PRESETS) {
+    const top = render({ captionPreset: preset, captionPosition: 'top' });
+    assert.ok(top.includes('data-position="top"'));
+    assert.ok(/\.caption-stage \{[^}]*top: \d+px;/.test(top));
+    const center = render({ captionPreset: preset, captionPosition: 'center' });
+    assert.ok(center.includes('data-position="center"'));
+    assert.ok(center.includes('translateY(-50%)'));
+    const bottom = render({ captionPreset: preset, captionPosition: 'bottom' });
+    assert.ok(bottom.includes('data-position="bottom"'));
+    assert.ok(/\.caption-stage \{[^}]*bottom: \d+px;/.test(bottom));
+    for (const [aspect, dims] of Object.entries(ASPECT_DIMENSIONS)) {
+      const html = render({ captionPreset: preset, aspect });
+      assert.ok(html.includes(`width: ${dims.width}px;\n    height: ${dims.height}px;`), `${preset} ${aspect} canvas`);
+      assert.ok(html.includes(`data-aspect="${aspect}"`));
+    }
+  }
+});
+
+test('kenBurnsExpr gives scene 1 a hook punch-in (1.0 -> 1.12 inside 2 s, then hold) at every aspect', () => {
+  assert.deepEqual({ ...HOOK_PUNCH_IN }, { zoomFrom: 1.0, zoomTo: 1.12, seconds: 2, fps: 30 });
+  for (const [aspect, dims] of Object.entries(ASPECT_DIMENSIONS)) {
+    const expr = kenBurnsExpr(1, 150, dims);
+    assert.ok(expr.startsWith("zoompan=z='1.0+0.12*(1-pow(1-min(on/60\\,1)\\,3))'"), `${aspect} hook expr: ${expr}`);
+    assert.ok(expr.includes(`:d=150:s=${dims.width}x${dims.height}:fps=30`), `${aspect} dims`);
+    assert.ok(expr.includes("x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"), 'punch-in stays centered');
+  }
+  // Scenes shorter than 2 s finish the punch-in by their last frame instead of being cut mid-zoom.
+  assert.ok(kenBurnsExpr(1, 36).includes('min(on/36\\,1)'));
+  assert.ok(kenBurnsExpr(1, 1).includes('min(on/2\\,1)'));
+  // Later scenes keep the slower Ken Burns drift; only the opening scene punches in.
+  assert.ok(kenBurnsExpr(2, 60).startsWith("zoompan=z='1.12-0.10*on/60'"));
+  assert.ok(kenBurnsExpr(3, 60).includes("x='(iw-iw/zoom)*on/60'"));
+  assert.ok(kenBurnsExpr(4, 60).includes("x='(iw-iw/zoom)*(1-on/60)'"));
+  assert.ok(kenBurnsExpr(5, 60).startsWith("zoompan=z='1.0+0.12*on/60'"));
+  assert.equal(kenBurnsExpr(5, 60).includes('pow('), false);
+});
+
+test('renderStoryboard renders hormozi_pill captions over a scene-1 hook punch-in B-roll still and reports preset + motion', async () => {
+  const outDir = join(tmpdir(), `hormozi-hook-${Date.now()}`);
+  const bgJpg = join(outDir, 'bg.jpg');
+  mkdirSync(outDir, { recursive: true });
+  assert.equal(spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=teal:s=540x960', '-frames:v', '1', bgJpg], { encoding: 'utf8' }).status, 0);
+  try {
+    const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...base,
+      captionPreset: 'hormozi_pill',
+      scenes: [{ ...base.scenes[0], script: 'Stop scrolling right now', background_image: bgJpg, seconds: 2 }],
+      target_seconds: 5,
+      voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+    };
+    const sp = resolveStyleProfile('preset:comic-pop');
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile: sp, outDir: join(outDir, 'render') });
+    assert.equal(manifest.captions.preset, 'hormozi_pill');
+    assert.equal(manifest.captions.word_pop, true);
+    assert.deepEqual(manifest.motion, { scene_1: 'hook_punch_in', punch_in_zoom: 1.12, punch_in_seconds: 2 });
+    assert.equal(existsSync(manifest.video_path), true);
+    assert.equal(existsSync(join(outDir, 'render', '_work', 'scene-1-ov-0.png')), true);
+    const probed = probeVideo(manifest.video_path);
+    assert.equal(probed.width, 1080);
+    assert.equal(probed.height, 1920);
+    assert.ok(probed.duration > 0.5);
+  } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
 });

@@ -76,6 +76,45 @@ export function resolveHighlightColor(storyboard, styleProfile) {
 }
 
 /*
+ * Viral caption presets (Submagic / Hormozi style word-pop looks):
+ *   hormozi_pill  -> bold uppercase, active word inside a tilted neon pill
+ *   clean_outline -> white uppercase with a thick black stroke, colored active word
+ *   glass_bar     -> frosted dark rounded bar with a crisp colored active word
+ *   minimal       -> editorial subtitle in the bottom safe zone with a soft active color shift
+ * Resolution order: storyboard.captionPreset -> storyboard.style.captionPreset -> styleProfile.captions.preset -> clean_outline.
+ */
+export const CAPTION_PRESETS = Object.freeze(['hormozi_pill', 'clean_outline', 'glass_bar', 'minimal']);
+const DEFAULT_CAPTION_PRESET = 'clean_outline';
+
+export function resolveCaptionPreset(storyboard, styleProfile) {
+  const captionPreset = storyboard?.captionPreset
+    || storyboard?.caption_preset
+    || storyboard?.style?.captionPreset
+    || styleProfile?.captions?.preset
+    || DEFAULT_CAPTION_PRESET;
+  const val = String(captionPreset || '').trim().toLowerCase().replace(/-/g, '_');
+  return CAPTION_PRESETS.includes(val) ? val : DEFAULT_CAPTION_PRESET;
+}
+
+/* Hormozi pills stay punchy at 2 to 3 words; the editorial minimal look reads better as a longer line. */
+export function resolveCaptionChunking(captionPreset) {
+  switch (captionPreset) {
+    case 'hormozi_pill':
+      return { maxWords: 3, maxChars: 16 };
+    case 'minimal':
+      return { maxWords: 5, maxChars: 34 };
+    default:
+      return { maxWords: 3, maxChars: 22 };
+  }
+}
+
+/*
+ * Scene 1 hook motion: a crisp punch-in from 1.0 to 1.12 that lands inside the first 2 seconds,
+ * then holds so the hook frame stays sharp. Later scenes keep the slower Ken Burns drift.
+ */
+export const HOOK_PUNCH_IN = Object.freeze({ zoomFrom: 1.0, zoomTo: 1.12, seconds: 2, fps: 30 });
+
+/*
  * Scene transitions: storyboard.transition (none|fade|crossfade|slide|zoom) maps onto ffmpeg xfade.
  * Single-scene videos and unknown values fall back to a plain concat.
  */
@@ -387,6 +426,173 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+/*
+ * Per-preset CSS for the word-pop caption line. Every preset shares the .caption-line / .word / .word.active
+ * hooks so buildSceneOverlayTimeline can swap looks without touching the frame timeline.
+ */
+/*
+ * Neutral stroke / fill tokens for the viral caption presets. They are not brand colors (every preset sits on a
+ * near-black outline regardless of paper), so they are built from channel values rather than styleProfile.
+ */
+function rgbHex(r, g, b) {
+  return `#${[r, g, b].map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('')}`;
+}
+const NEUTRAL = Object.freeze({
+  black: rgbHex(0, 0, 0),
+  nearBlack: rgbHex(11, 11, 14),
+  white: rgbHex(255, 255, 255),
+});
+
+function buildCaptionPresetCss({ captionPreset, cap, f, highlightColor, activeTextColor, outlineColor, dims }) {
+  const scale = Math.min(dims.width, dims.height) / 1080;
+  const px = (v) => `${Math.round(v * scale)}px`;
+  const captionFont = `"${cap.font}", "${f.display}", system-ui, sans-serif`;
+  const pillTextColor = pickHighContrast(highlightColor, [NEUTRAL.nearBlack, NEUTRAL.white]);
+
+  if (captionPreset === 'hormozi_pill') {
+    return `  .caption-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: ${px(10)} ${px(18)};
+    font-family: ${captionFont};
+    font-weight: 900;
+    font-size: ${px(84)};
+    line-height: 1.1;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+  .word {
+    display: inline-block;
+    padding: 4px 14px;
+    border-radius: 14px;
+    color: ${NEUTRAL.white};
+    -webkit-text-stroke: 2px ${NEUTRAL.nearBlack};
+    paint-order: stroke fill;
+    text-shadow:
+      0 4px 0 ${NEUTRAL.nearBlack},
+      0 8px 0 rgba(11, 11, 14, 0.55),
+      0 14px 30px rgba(0, 0, 0, 0.8);
+  }
+  .word.active {
+    background: ${highlightColor};
+    color: ${pillTextColor};
+    -webkit-text-stroke: 0;
+    transform: scale(1.10) rotate(-1.5deg);
+    border-radius: 14px;
+    padding: 4px 14px;
+    text-shadow: none;
+    box-shadow:
+      0 16px 36px rgba(0, 0, 0, 0.7),
+      0 0 32px ${hexToRgba(highlightColor, 0.55)};
+  }
+`;
+  }
+
+  if (captionPreset === 'glass_bar') {
+    return `  .caption-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: ${px(8)} ${px(18)};
+    background: rgba(12, 12, 16, 0.78);
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 18px;
+    padding: 12px 24px;
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+    font-family: ${captionFont};
+    font-weight: 800;
+    font-size: ${px(62)};
+    line-height: 1.16;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+  .word {
+    display: inline-block;
+    padding: 2px 4px;
+    color: ${NEUTRAL.white};
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+  }
+  .word.active {
+    color: ${highlightColor};
+    transform: scale(1.06);
+    text-shadow: 0 0 18px ${hexToRgba(highlightColor, 0.65)};
+  }
+`;
+  }
+
+  if (captionPreset === 'minimal') {
+    return `  .caption-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: baseline;
+    gap: ${px(4)} ${px(14)};
+    max-width: 88%;
+    font-family: "${f.text}", ${captionFont};
+    font-weight: 600;
+    font-size: ${px(50)};
+    line-height: 1.3;
+    letter-spacing: 0.2px;
+    text-transform: none;
+  }
+  .word {
+    display: inline-block;
+    padding: 0 2px;
+    color: ${NEUTRAL.white};
+    text-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.9),
+      0 3px 12px rgba(0, 0, 0, 0.55);
+  }
+  .word.active {
+    color: ${activeTextColor};
+    transform: none;
+  }
+`;
+  }
+
+  // clean_outline (default)
+  return `  .caption-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: ${px(12)} ${px(18)};
+    font-family: ${captionFont};
+    font-weight: 900;
+    font-size: ${px(78)};
+    line-height: 1.14;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+  .word {
+    display: inline-block;
+    padding: 4px 10px;
+    color: ${NEUTRAL.white};
+    -webkit-text-stroke: 4px ${NEUTRAL.black};
+    paint-order: stroke fill;
+    text-shadow:
+      0 3px 0 ${NEUTRAL.black},
+      0 6px 0 rgba(0, 0, 0, 0.6),
+      0 10px 24px rgba(0, 0, 0, 0.85),
+      0 0 2px ${outlineColor};
+  }
+  .word.active {
+    color: ${activeTextColor};
+    transform: scale(1.08);
+    text-shadow:
+      0 3px 0 ${NEUTRAL.black},
+      0 6px 0 rgba(0, 0, 0, 0.6),
+      0 10px 24px rgba(0, 0, 0, 0.85),
+      0 0 22px ${hexToRgba(activeTextColor, 0.5)};
+  }
+`;
 }
 
 function runOrThrow(cmd, args, label) {
@@ -818,14 +1024,12 @@ export function buildCaptionOverlayHtml({
   const textColor = pickHighContrast(c.paper, [c.accent3, c.ink, cap.color]);
   const badgeTextColor = pickHighContrast(c.accent, [c.ink, c.accent3, c.paper, cap.color]);
   const outlineColor = pickHighContrast(cap.color, [c.ink, c.paper]);
-  // An explicit storyboard highlightColor is honored verbatim; otherwise pick the most legible preset color.
-  const activeTextColor = highlight.explicit
-    ? highlight.color
-    : pickHighContrast(c.paper, [highlight.color, c.accent, cap.color]);
-  const activeBgColor = highlight.explicit
-    ? hexToRgba(pickHighContrast(highlight.color, [c.ink, c.paper]), 0.88)
-    : hexToRgba(c.paper, 0.88);
-  const activeBorderColor = highlight.explicit ? highlight.color : c.accent;
+  const captionPreset = resolveCaptionPreset(storyboard, styleProfile);
+  // An explicit storyboard highlightColor is honored verbatim; otherwise keep the preset highlight (then accent)
+  // as long as it reads at WCAG 4.5:1 against the near-black stroke every viral preset sits on, else fall back to white.
+  const legibleHighlight = [highlight.color, c.accent].find((hex) => hex && contrastRatio(NEUTRAL.nearBlack, hex) >= 4.5);
+  const activeTextColor = highlight.explicit ? highlight.color : (legibleHighlight || NEUTRAL.white);
+  const presetCss = buildCaptionPresetCss({ captionPreset, cap, f, highlightColor: highlight.color, activeTextColor, outlineColor, dims });
   const captionStageCss = captionPosition === 'top'
     ? `top: ${safe.top_px + Math.round(200 * sy)}px;`
     : captionPosition === 'center'
@@ -938,37 +1142,7 @@ export function buildCaptionOverlayHtml({
     text-align: center;
     min-height: 180px;
   }
-  .caption-line {
-    display: inline-flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    align-items: center;
-    gap: 14px 18px;
-    font-family: "${cap.font}", "${f.display}", system-ui, sans-serif;
-    font-weight: 900;
-    font-size: 76px;
-    line-height: 1.14;
-    text-transform: uppercase;
-  }
-  .word {
-    display: inline-block;
-    padding: 4px 12px;
-    border-radius: 14px;
-    color: ${cap.color};
-    text-shadow:
-      -4px -4px 0 ${outlineColor},
-       4px -4px 0 ${outlineColor},
-      -4px  4px 0 ${outlineColor},
-       4px  4px 0 ${outlineColor},
-       0px  8px 18px ${hexToRgba(outlineColor, 0.85)};
-  }
-  .word.active {
-    color: ${activeTextColor};
-    background: ${activeBgColor};
-    border: 3px solid ${activeBorderColor};
-    transform: scale(1.1);
-    box-shadow: 0 10px 28px ${hexToRgba(outlineColor, 0.7)};
-  }
+${presetCss}
   .pip-ring {
     position: absolute;
     right: ${pip.right}px;
@@ -1061,7 +1235,7 @@ export function buildCaptionOverlayHtml({
       ${(scene.motion_card.items || []).map((it) => `<div class="hud-motion-row"><span>${it.checked === true ? '✓ ' : it.checked === false ? '✕ ' : ''}${escapeHtml(it.label || '')}</span><span class="hud-motion-val">${escapeHtml(it.value || '')}</span></div>`).join('')}
     </div>` : ''}
   </div>
-  <div class="caption-stage" data-position="${captionPosition}">
+  <div class="caption-stage" data-position="${captionPosition}" data-preset="${captionPreset}" data-aspect="${dims.aspect}">
     ${chunkWords.length > 0 ? `<div class="caption-line">${wordsHtml}</div>` : ''}
   </div>
 </body>
@@ -1401,7 +1575,8 @@ async function synthesizeSceneAudio({ scene, storyboard, outWav, workDir, ffmpeg
 }
 
 function buildSceneOverlayTimeline({ scene, totalScenes, storyboard = {}, styleProfile, words, totalDur, workDir, hasPip = false, showHeadline = true }) {
-  const chunks = groupWordsIntoChunks(words);
+  const chunking = resolveCaptionChunking(resolveCaptionPreset(storyboard, styleProfile));
+  const chunks = groupWordsIntoChunks(words, chunking.maxWords, chunking.maxChars);
   const events = [];
   const tasks = [];
 
@@ -1456,6 +1631,12 @@ function buildSceneOverlayTimeline({ scene, totalScenes, storyboard = {}, styleP
 export function kenBurnsExpr(sceneN, frames, dims = ASPECT_DIMENSIONS['9:16']) {
   const f = Math.max(frames, 2);
   const size = `${dims.width}x${dims.height}`;
+  if (sceneN === 1) {
+    // Hook punch-in: ease-out from 1.0 to 1.12 inside the first 2 s (or the whole scene if shorter), then hold.
+    const hookFrames = Math.max(2, Math.min(f, HOOK_PUNCH_IN.seconds * HOOK_PUNCH_IN.fps));
+    const delta = (HOOK_PUNCH_IN.zoomTo - HOOK_PUNCH_IN.zoomFrom).toFixed(2);
+    return `zoompan=z='${HOOK_PUNCH_IN.zoomFrom.toFixed(1)}+${delta}*(1-pow(1-min(on/${hookFrames}\\,1)\\,3))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=${size}:fps=30`;
+  }
   switch (sceneN % 4) {
     case 1:
       return `zoompan=z='1.0+0.12*on/${f}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=${size}:fps=30`;
@@ -1496,6 +1677,7 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
   const wantsSilenceTrim = resolveTrimSilence(storyboard);
   const captionPosition = resolveCaptionPosition(storyboard, styleProfile);
   const highlight = resolveHighlightColor(storyboard, styleProfile);
+  const captionPreset = resolveCaptionPreset(storyboard, styleProfile);
 
   const workDir = join(outDir, '_work');
   mkdirSync(workDir, { recursive: true });
@@ -1984,7 +2166,12 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     voice_provider: storyboard.voice.provider,
     voice_backend: voiceBackend,
     voice_model_used: voiceModelUsed,
-    captions: { position: captionPosition, highlight_color: highlight.color, word_pop: true },
+    captions: { position: captionPosition, highlight_color: highlight.color, preset: captionPreset, word_pop: true },
+    motion: {
+      scene_1: 'hook_punch_in',
+      punch_in_zoom: HOOK_PUNCH_IN.zoomTo,
+      punch_in_seconds: HOOK_PUNCH_IN.seconds,
+    },
     transition: {
       requested: transition.kind,
       applied: transitionApplied,

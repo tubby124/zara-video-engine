@@ -185,6 +185,107 @@ export function applyDownloadedMediaToStoryboard(storyboard, downloaded = []) {
 }
 
 /*
+ * Hands-free PiP: a storyboard may point at a remote talking-head clip instead of shipping it in claim.media.
+ *   storyboard.pip_video_url / storyboard.character.pip_video_url -> default bubble for every scene
+ *   scene.pip_video_url                                           -> per-scene override
+ * Each unique URL is downloaded once into <jobDir>/media (pip-source.<ext> or scene-<n>-pip.<ext>) and wired
+ * into scene.pip_video for scenes that do not already carry a local pip_video, so render-scene.mjs + lipsyncWithFal
+ * run end-to-end without a human copying files around.
+ */
+function isRemoteUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const u = new URL(value.trim());
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function collectPipVideoUrls(storyboard) {
+  const globalRaw = storyboard?.pip_video_url ?? storyboard?.character?.pip_video_url ?? null;
+  const globalUrl = isRemoteUrl(globalRaw) ? globalRaw.trim() : null;
+  const sceneUrls = new Map();
+  const unique = new Set();
+  if (globalUrl) unique.add(globalUrl);
+  for (const scene of Array.isArray(storyboard?.scenes) ? storyboard.scenes : []) {
+    if (!isRemoteUrl(scene?.pip_video_url)) continue;
+    const url = scene.pip_video_url.trim();
+    sceneUrls.set(scene.n, url);
+    unique.add(url);
+  }
+  return { globalUrl, sceneUrls, uniqueUrls: [...unique] };
+}
+
+export async function downloadPipVideos({
+  storyboard,
+  jobDir,
+  token = null,
+  maxTotalBytes = 1024 * 1024 * 1024,
+  fetchFn = fetch,
+  logFn = () => {},
+}) {
+  const plan = collectPipVideoUrls(storyboard);
+  if (plan.uniqueUrls.length === 0) {
+    return { storyboard, downloaded: [] };
+  }
+  const mediaDir = join(jobDir, 'media');
+  mkdirSync(mediaDir, { recursive: true });
+  const localByUrl = new Map();
+  const downloaded = [];
+  let totalBytes = 0;
+
+  for (const url of plan.uniqueUrls) {
+    const headers = {};
+    if (token && /\/runner\/jobs\//.test(url)) {
+      headers.authorization = `Bearer ${token}`;
+    }
+    const res = await fetchFn(url, { method: 'GET', headers });
+    if (!res.ok) {
+      throw Object.assign(
+        new Error(`PIP_DOWNLOAD_FAILED: HTTP ${res.status} for pip_video_url`),
+        { code: 'PIP_DOWNLOAD_FAILED' },
+      );
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength === 0) {
+      throw Object.assign(new Error('PIP_DOWNLOAD_FAILED: pip_video_url returned an empty body'), { code: 'PIP_DOWNLOAD_FAILED' });
+    }
+    totalBytes += buf.byteLength;
+    if (totalBytes > maxTotalBytes) {
+      throw Object.assign(
+        new Error(`MEDIA_TOO_LARGE: pip_video_url downloads exceeded ${maxTotalBytes} byte cap`),
+        { code: 'MEDIA_TOO_LARGE' },
+      );
+    }
+    const ext = guessMediaExt({ url, role: 'pip' }, res.headers?.get?.('content-type') || '');
+    const sceneN = url === plan.globalUrl
+      ? null
+      : [...plan.sceneUrls.entries()].find(([, u]) => u === url)?.[0];
+    const fileName = sceneN === null || sceneN === undefined ? `pip-source${ext}` : `scene-${sceneN}-pip${ext}`;
+    const localPath = join(mediaDir, fileName);
+    writeFileSync(localPath, buf);
+    localByUrl.set(url, localPath);
+    downloaded.push({ url, localPath, bytes: buf.byteLength, scene_n: sceneN ?? 0 });
+  }
+
+  const copy = {
+    ...storyboard,
+    scenes: storyboard.scenes.map((scene) => ({ ...scene })),
+  };
+  let wired = 0;
+  for (const scene of copy.scenes) {
+    if (typeof scene.pip_video === 'string' && scene.pip_video) continue;
+    const url = plan.sceneUrls.get(scene.n) || plan.globalUrl;
+    if (!url) continue;
+    scene.pip_video = localByUrl.get(url);
+    wired += 1;
+  }
+  logFn(`[zara-runner] Downloaded ${downloaded.length} pip_video_url clip(s) (${totalBytes} bytes) and wired pip_video on ${wired} scene(s)`);
+  return { storyboard: copy, downloaded };
+}
+
+/*
  * Avatar jobs need their A-roll source before any voice/render spend:
  *   heygen -> claim.media must deliver scene_n=0 role="avatar" (hydrated to avatar_video_path)
  *   fal    -> avatar_video_path or a video_clip on an avatar scene to lip-sync over
@@ -444,7 +545,14 @@ export async function runOnce({
       token,
       fetchFn,
     });
-    const effectiveStoryboard = applyDownloadedMediaToStoryboard(baseStoryboard, downloadedMedia);
+    const mediaStoryboard = applyDownloadedMediaToStoryboard(baseStoryboard, downloadedMedia);
+    const { storyboard: effectiveStoryboard } = await downloadPipVideos({
+      storyboard: mediaStoryboard,
+      jobDir,
+      token,
+      fetchFn,
+      logFn,
+    });
 
     const avatarPlan = assertAvatarMediaReady(effectiveStoryboard);
     if (avatarPlan.required) {

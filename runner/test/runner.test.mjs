@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import {
   applyDownloadedMediaToStoryboard,
   assertAvatarMediaReady,
+  collectPipVideoUrls,
   downloadClaimMedia,
+  downloadPipVideos,
   runOnce,
   syncVoicesToServer,
 } from '../cli.mjs';
@@ -1070,4 +1072,148 @@ test('runner fails heygen avatar jobs with AVATAR_MEDIA_MISSING before voicing o
   const masterOnly = assertAvatarMediaReady({ ...base, mode: 'avatar', avatar_video_path: '/tmp/master.mp4' });
   assert.equal(masterOnly.required, true);
   assert.equal(masterOnly.provider, null);
+});
+
+test('downloadPipVideos fetches each unique pip_video_url once, names files per scene, and wires scene.pip_video without clobbering local clips', async () => {
+  const pipBytes = Buffer.from('fake-pip-talking-head-mp4-0001');
+  const sceneBytes = Buffer.from('fake-scene-two-pip-mp4-0002');
+  const requests = [];
+  const mediaServer = http.createServer((req, res) => {
+    requests.push({ url: req.url, auth: req.headers.authorization || null });
+    if (req.url.endsWith('/missing.mp4')) {
+      res.writeHead(404);
+      res.end('nope');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'video/mp4' });
+    res.end(req.url.includes('scene-two') ? sceneBytes : pipBytes);
+  });
+  await new Promise((r) => mediaServer.listen(0, '127.0.0.1', r));
+  const { rmSync, existsSync } = await import('node:fs');
+  const jobDir = join(REPO_ROOT, '.tmp-pip-test-' + Date.now());
+
+  try {
+    const base = `http://127.0.0.1:${mediaServer.address().port}`;
+    const sb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-elevenlabs-v3.json'), 'utf8'));
+    const globalUrl = `${base}/runner/jobs/vjob_pip_01/media/pip.mp4`;
+    const sceneUrl = `${base}/public/scene-two.mp4`;
+    const storyboard = {
+      ...sb,
+      pip_video_url: globalUrl,
+      pip_lipsync: true,
+      scenes: [
+        { ...sb.scenes[0] },
+        { ...sb.scenes[1], pip_video_url: sceneUrl },
+        { ...sb.scenes[2], pip_video: '/tmp/already-local-pip.mp4', pip_video_url: sceneUrl },
+      ],
+    };
+
+    const plan = collectPipVideoUrls(storyboard);
+    assert.equal(plan.globalUrl, globalUrl);
+    assert.deepEqual([...plan.sceneUrls.entries()], [[2, sceneUrl], [3, sceneUrl]]);
+    assert.deepEqual(plan.uniqueUrls, [globalUrl, sceneUrl]);
+
+    const logs = [];
+    const { storyboard: hydrated, downloaded } = await downloadPipVideos({
+      storyboard,
+      jobDir,
+      token: 'tok_pip_runner_123456',
+      logFn: (m) => logs.push(m),
+    });
+    assert.equal(downloaded.length, 2, 'two unique URLs, one download each');
+    assert.equal(requests.length, 2);
+    assert.equal(requests.find((r) => r.url.includes('/runner/jobs/')).auth, 'Bearer tok_pip_runner_123456', 'runner-hosted URL gets the bearer token');
+    assert.equal(requests.find((r) => r.url.includes('/public/')).auth, null, 'public URL gets no token');
+
+    assert.ok(hydrated.scenes[0].pip_video.endsWith(join('media', 'pip-source.mp4')));
+    assert.ok(hydrated.scenes[1].pip_video.endsWith(join('media', 'scene-2-pip.mp4')));
+    assert.equal(hydrated.scenes[2].pip_video, '/tmp/already-local-pip.mp4', 'existing local pip_video wins');
+    assert.equal(readFileSync(hydrated.scenes[0].pip_video).equals(pipBytes), true);
+    assert.equal(readFileSync(hydrated.scenes[1].pip_video).equals(sceneBytes), true);
+    assert.equal(hydrated.pip_lipsync, true);
+    assert.equal(storyboard.scenes[0].pip_video, undefined, 'claim storyboard must not be mutated');
+    assert.equal(storyboard.scenes[1].pip_video, undefined);
+    assert.ok(logs.some((l) => /Downloaded 2 pip_video_url clip\(s\)/.test(l) && /wired pip_video on 2 scene\(s\)/.test(l)));
+
+    // character.pip_video_url is the second accepted global location.
+    const viaCharacter = collectPipVideoUrls({ character: { name: 'Hasan', provider: 'fal', pip_video_url: globalUrl }, scenes: [{ n: 1 }] });
+    assert.equal(viaCharacter.globalUrl, globalUrl);
+    // Non-http values and missing fields are ignored instead of downloaded.
+    assert.deepEqual(collectPipVideoUrls({ pip_video_url: '/local/path.mp4', scenes: [{ n: 1, pip_video_url: 'file:///x.mp4' }] }).uniqueUrls, []);
+    const untouched = await downloadPipVideos({ storyboard: sb, jobDir });
+    assert.equal(untouched.storyboard, sb, 'no pip URLs returns the same storyboard object');
+    assert.deepEqual(untouched.downloaded, []);
+
+    await assert.rejects(
+      () => downloadPipVideos({ storyboard: { ...sb, pip_video_url: `${base}/public/missing.mp4` }, jobDir }),
+      (err) => err?.code === 'PIP_DOWNLOAD_FAILED' && /HTTP 404/.test(err.message),
+    );
+    await assert.rejects(
+      () => downloadPipVideos({ storyboard: { ...sb, pip_video_url: `${base}/public/big.mp4` }, jobDir, maxTotalBytes: 8 }),
+      (err) => err?.code === 'MEDIA_TOO_LARGE',
+    );
+    assert.equal(existsSync(join(jobDir, 'media', 'pip-source.mp4')), true);
+  } finally {
+    mediaServer.close();
+    rmSync(jobDir, { recursive: true, force: true });
+  }
+});
+
+test('runner downloads storyboard.pip_video_url hands-free, wires scene.pip_video, and loads FAL_KEY before the lipsync render', async () => {
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-elevenlabs-v3.json'), 'utf8'));
+  const styleProfile = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/realtor-trust.json'), 'utf8'));
+  const storyboard = {
+    ...base,
+    voice: { provider: 'kokoro', voice_id: 'af_heart', draft: true },
+    pip_lipsync: true,
+    scenes: base.scenes.map((s) => ({ ...s })),
+  };
+  delete storyboard.audio;
+  assert.deepEqual(validateStoryboardContract(storyboard), []);
+  const pipBytes = Buffer.from('hands-free-pip-source-mp4-bytes-0001');
+  const mock = createAvatarClaimServer({ storyboard, styleProfile, media: [], mediaBytes: pipBytes });
+  await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+  // The mock claim handler serves this storyboard object by reference, so the URL can be filled in once the port is known.
+  storyboard.pip_video_url = `http://127.0.0.1:${mock.server.address().port}/media/pip-source.mp4`;
+
+  let seen = null;
+  let falKeyAtRender = null;
+  let pipBytesAtRender = null;
+  const falKeyBefore = process.env.FAL_KEY;
+  const secretsRead = [];
+  const logs = [];
+  try {
+    const res = await runOnce({
+      serverUrl: `http://127.0.0.1:${mock.server.address().port}`,
+      token: 'tok_pip_runner_abcdef',
+      heartbeatIntervalMs: 50,
+      readSecretFn: (service) => {
+        secretsRead.push(service);
+        return service === 'fal-api' ? 'fal-key-test-0001' : null;
+      },
+      renderFn: (args) => {
+        seen = args.storyboard;
+        falKeyAtRender = process.env.FAL_KEY;
+        pipBytesAtRender = readFileSync(args.storyboard.scenes[0].pip_video);
+        return stubRender(args);
+      },
+      logFn: (m) => logs.push(m),
+    });
+    assert.equal(res.status, 'completed', JSON.stringify(res));
+    assert.deepEqual(secretsRead, ['fal-api'], 'pip_lipsync pulls only the fal key');
+    assert.equal(falKeyAtRender, 'fal-key-test-0001');
+    assert.equal(process.env.FAL_KEY, falKeyBefore, 'FAL_KEY restored after the job');
+    assert.equal(seen.pip_lipsync, true);
+    assert.equal(seen.scenes.length, 3);
+    for (const scene of seen.scenes) {
+      assert.ok(scene.pip_video.endsWith(join('media', 'pip-source.mp4')), `scene ${scene.n} pip_video wired`);
+    }
+    assert.equal(pipBytesAtRender.equals(pipBytes), true);
+    assert.equal(storyboard.scenes[0].pip_video, undefined, 'claim storyboard not mutated');
+    assert.ok(logs.some((l) => /Downloaded 1 pip_video_url clip\(s\)/.test(l) && /wired pip_video on 3 scene\(s\)/.test(l)));
+    assert.equal(mock.completions.length, 1);
+    assert.equal(mock.failures.length, 0);
+  } finally {
+    mock.server.close();
+  }
 });
