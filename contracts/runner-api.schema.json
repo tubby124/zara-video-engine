@@ -16,7 +16,25 @@
         "style_profile": { "$ref": "style-profile.schema.json" },
         "video_upload_url": { "type": "string", "format": "uri" },
         "cover_upload_url": { "type": "string", "format": "uri" },
-        "contact_sheet_upload_url": { "type": "string", "format": "uri" }
+        "contact_sheet_upload_url": { "type": "string", "format": "uri" },
+        "key_mode": { "type": "string", "enum": ["local", "zara"] },
+        "proxy_token": { "type": "string", "minLength": 1 },
+        "media": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["asset_id", "url", "scene_n", "role"],
+            "properties": {
+              "asset_id": { "type": "string", "minLength": 1 },
+              "url": { "type": "string", "format": "uri" },
+              "sha256": { "type": "string", "pattern": "^(sha256:)?[a-f0-9]{64}$" },
+              "scene_n": { "type": "integer", "minimum": 0 },
+              "role": { "type": "string", "enum": ["footage", "still", "motion", "avatar", "pip", "secondary"] },
+              "bytes": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
       }
     },
     "heartbeat_request": {
@@ -25,7 +43,8 @@
       "required": ["state", "progress"],
       "properties": {
         "state": { "type": "string", "enum": ["claimed", "voicing", "rendering", "uploading"] },
-        "progress": { "type": "integer", "minimum": 0, "maximum": 100 }
+        "progress": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "runner_id": { "type": "string", "minLength": 1, "maxLength": 120 }
       }
     },
     "complete_request": {
@@ -47,7 +66,11 @@
         "frame0_clean": { "type": "boolean", "const": true },
         "contact_sheet_upload_id": { "type": "string", "minLength": 1 },
         "duration_s": { "type": "number", "exclusiveMinimum": 0 },
-        "bytes": { "type": "integer", "minimum": 1 }
+        "bytes": { "type": "integer", "minimum": 1 },
+        "engine_commit": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "runner_id": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "voice_backend": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "voice_model_used": { "type": ["string", "null"], "maxLength": 64 }
       }
     },
     "fail_request": {
@@ -57,6 +80,30 @@
       "properties": {
         "code": { "type": "string", "minLength": 1 },
         "message": { "type": "string", "minLength": 1, "maxLength": 1000 }
+      }
+    },
+    "voice_sync_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["businessId", "voices"],
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "voices": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["voice_id", "name"],
+            "properties": {
+              "voice_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "category": { "type": "string", "maxLength": 40 },
+              "preview_url": { "type": ["string", "null"], "maxLength": 500 },
+              "labels": { "type": "object" }
+            }
+          }
+        }
       }
     }
   }

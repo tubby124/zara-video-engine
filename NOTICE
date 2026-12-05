@@ -10,6 +10,10 @@ Upstream Attributions:
 - engine/ is derived from ContentSkills (https://github.com/tubby124/contentskills,
   commit 6b43068), licensed under AGPL-3.0-only (see LICENSE and engine/LICENSE).
   Upstream sample media, gallery reels, and author likenesses were excluded.
+- engine/templates/cinematic-short, engine/skills/cinematic-short, and
+  engine/pipeline/voice_elevenlabs.py updates are derived from
+  tubby124/contentskills branch feat/elevenlabs-cinematic-audio, commit bb05037
+  (AGPL-3.0-only). Upstream sample media was excluded.
 - extras/herk/ is derived from herk-edit-kit (branch feat/contentskills-port-20261128,
   PR #11), MIT / HyperFrames / Pipeline-Use notices preserved in extras/herk/.
 - director/ is derived from video-director (origin/main), containing the optional

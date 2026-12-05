@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -12,10 +12,14 @@ import {
   buildCaptionOverlayHtml,
   buildCoverHtml,
   buildSceneHtml,
+  buildSplitFilterComplex,
   groupWordsIntoChunks,
   parseWordTimingsFromAlignment,
   renderStoryboard,
+  resolveFootageTrim,
 } from '../bin/render-scene.mjs';
+import { buildShortAudioPlan, generateCinematicAudio } from '../bin/cinematic-audio.mjs';
+import { assembleAvatarAroll, planAvatarSegments } from '../bin/avatar.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..', '..');
@@ -551,6 +555,215 @@ test('EDA 3-scene Short smoke render (Flow video_clip + NASA proof + Herk motion
     if (prevKey === undefined) delete process.env.ELEVENLABS_API_KEY;
     else process.env.ELEVENLABS_API_KEY = prevKey;
     server.close();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('validateStoryboardContract accepts v1.1 eleven_v3 + avatar storyboards and rejects invalid v1.1 fields', () => {
+  const v3 = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-elevenlabs-v3.json'), 'utf8'));
+  assert.deepEqual(validateStoryboardContract(v3), []);
+
+  const avatarSb = {
+    ...v3,
+    mode: 'avatar',
+    character: { name: 'Hasan', provider: 'heygen', heygen_avatar_id: 'av_123', likeness_confirmed: true },
+  };
+  assert.deepEqual(validateStoryboardContract(avatarSb), []);
+
+  const badModel = { ...v3, voice: { ...v3.voice, model_id: 'unknown_model' } };
+  assert.ok(validateStoryboardContract(badModel).some((e) => e.includes('voice.model_id')));
+
+  const badHash = { ...v3, media_approved_hash: 'not-a-hash' };
+  assert.ok(validateStoryboardContract(badHash).some((e) => e.includes('media_approved_hash')));
+
+  const badTrim = {
+    ...v3,
+    scenes: [{ ...v3.scenes[0], media: { kind: 'footage', layout: 'split_top', footage_in_ms: 5000, footage_out_ms: 3000 } }],
+  };
+  assert.ok(validateStoryboardContract(badTrim).some((e) => e.includes('footage trim')));
+});
+
+test('renderStoryboard falls back from eleven_v3 to eleven_multilingual_v2 on 422 and reports honest voice_model_used', async () => {
+  const outDir = join(tmpdir(), `el-v3-fb-${Date.now()}`);
+  const sampleMp3 = join(outDir, 'sample.mp3');
+  mkdirSync(outDir, { recursive: true });
+  const gen = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', '1', '-q:a', '9', sampleMp3], { encoding: 'utf8' });
+  assert.equal(gen.status, 0);
+  const mp3B64 = readFileSync(sampleMp3).toString('base64');
+
+  const seenModels = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    seenModels.push(body.model_id);
+    if (body.model_id === 'eleven_v3') {
+      res.writeHead(422, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ detail: 'eleven_v3 unavailable for voice' }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      audio_base64: mp3B64,
+      alignment: {
+        characters: ['H', 'i'],
+        character_start_times_seconds: [0.0, 0.1],
+        character_end_times_seconds: [0.1, 0.2],
+      },
+    }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+
+  const prevBase = process.env.ELEVENLABS_API_BASE;
+  const prevKey = process.env.ELEVENLABS_API_KEY;
+  try {
+    process.env.ELEVENLABS_API_BASE = `http://127.0.0.1:${server.address().port}/v1`;
+    process.env.ELEVENLABS_API_KEY = 'xi-test-v3-fallback-key';
+    const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...base,
+      voice: { provider: 'elevenlabs', voice_id: 'v_clone', draft: false, model_id: 'eleven_v3', settings: { speed: 1.05 } },
+      scenes: [{ ...base.scenes[0], script: 'Hi', seconds: 1.5 }],
+      target_seconds: 5,
+    };
+    const sp = resolveStyleProfile('preset:realtor-trust');
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile: sp, outDir: join(outDir, 'render') });
+    assert.deepEqual(seenModels, ['eleven_v3', 'eleven_multilingual_v2']);
+    assert.equal(manifest.voice_backend, 'elevenlabs');
+    assert.equal(manifest.voice_model_used, 'eleven_multilingual_v2');
+  } finally {
+    if (prevBase === undefined) delete process.env.ELEVENLABS_API_BASE;
+    else process.env.ELEVENLABS_API_BASE = prevBase;
+    if (prevKey === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = prevKey;
+    server.close();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('buildSplitFilterComplex, resolveFootageTrim, and split_top render produce a valid 1080x1920 MP4', async () => {
+  assert.deepEqual(resolveFootageTrim({ media: { footage_in_ms: 1500, footage_out_ms: 4500 } }), {
+    startS: 1.5,
+    clipDurS: 3,
+  });
+  const topGraph = buildSplitFilterComplex({ layout: 'split_top', hasPip: false });
+  assert.ok(topGraph.includes('[p][s]vstack=inputs=2'));
+  const bottomGraph = buildSplitFilterComplex({ layout: 'split_bottom', hasPip: false });
+  assert.ok(bottomGraph.includes('[s][p]vstack=inputs=2'));
+
+  const outDir = join(tmpdir(), `split-test-${Date.now()}`);
+  mkdirSync(outDir, { recursive: true });
+  try {
+    const clipPath = join(outDir, 'clip.mp4');
+    const gen = spawnSync('ffmpeg', [
+      '-y', '-f', 'lavfi', '-i', 'color=c=0x1D4ED8:s=720x720:d=3',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', clipPath,
+    ], { encoding: 'utf8' });
+    assert.equal(gen.status, 0);
+
+    const base = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+    const sb = {
+      ...base,
+      mode: 'footage',
+      scenes: [{
+        ...base.scenes[0],
+        script: 'Split test',
+        seconds: 1.5,
+        video_clip: clipPath,
+        media: { kind: 'footage', layout: 'split_top', footage_in_ms: 500, footage_out_ms: 2000 },
+      }],
+      target_seconds: 5,
+    };
+    const sp = resolveStyleProfile('preset:clean-modern');
+    const manifest = await renderStoryboard({ storyboard: sb, styleProfile: sp, outDir: join(outDir, 'render') });
+    assert.equal(manifest.frame0_clean, true);
+    assert.equal(existsSync(manifest.video_path), true);
+    assert.ok(['kokoro', 'macos_say_draft', 'ffmpeg_silence_fallback'].includes(manifest.voice_backend));
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('cinematic-audio bridge builds valid short.json plan and passes audio_elevenlabs.py --dry-run with 0 spend', () => {
+  const v3 = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-elevenlabs-v3.json'), 'utf8'));
+  const planDoc = buildShortAudioPlan(v3, { includeVo: true });
+  assert.equal(planDoc.audio_plan.model_id, 'eleven_v3');
+  assert.equal(planDoc.audio_plan.sfx.length, 1);
+  assert.equal(planDoc.audio_plan.music.length_ms, 30000);
+  assert.equal(planDoc.approvals.script.ref, v3.hash);
+
+  const outDir = join(tmpdir(), `cin-dry-${Date.now()}`);
+  mkdirSync(outDir, { recursive: true });
+  try {
+    const res = generateCinematicAudio({ storyboard: v3, workDir: outDir, includeVo: true, dryRun: true });
+    assert.equal(res.dryRun, true);
+    assert.ok(res.stdout.includes('VO characters'));
+    assert.ok(res.stdout.includes('SFX:'));
+    assert.ok(res.stdout.includes('Music (30000 ms)'));
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('avatar helper plans segments and assembles both HeyGen and mocked fal LatentSync A-roll', async () => {
+  const v3 = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-elevenlabs-v3.json'), 'utf8'));
+  const outDir = join(tmpdir(), `av-test-${Date.now()}`);
+  mkdirSync(outDir, { recursive: true });
+  try {
+    const fakeClip = join(outDir, 'avatar.mp4');
+    const fakeWav = join(outDir, 's1.wav');
+    spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=0x223344:s=360x640:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', fakeClip]);
+    spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '2', fakeWav]);
+
+    const heygenSb = {
+      ...v3,
+      mode: 'avatar',
+      avatar_video_path: fakeClip,
+      character: { name: 'Hasan', provider: 'heygen', heygen_avatar_id: 'av_twin', likeness_confirmed: true },
+      scenes: [
+        { ...v3.scenes[0], media: { kind: 'avatar', layout: 'full' } },
+        { ...v3.scenes[1], media: { kind: 'still', layout: 'full' } },
+      ],
+    };
+    const plan = planAvatarSegments(heygenSb);
+    assert.equal(plan.enabled, true);
+    assert.equal(plan.avatarScenes.length, 1);
+    assert.equal(plan.brollScenes.length, 1);
+
+    const hgRes = await assembleAvatarAroll({
+      storyboard: heygenSb,
+      preparedScenes: [{ scene: heygenSb.scenes[0], wavPath: fakeWav, dur: 2 }],
+      workDir: join(outDir, 'hg'),
+    });
+    assert.equal(hgRes.assembled, true);
+    assert.equal(hgRes.segments.get(1).provider, 'heygen');
+
+    const prevFal = process.env.FAL_KEY;
+    process.env.FAL_KEY = 'fal_mock_key_1234';
+    try {
+      const falSb = {
+        ...heygenSb,
+        character: { name: 'Hasan', provider: 'fal', ref_asset_ids: ['ast_selfie_1'], likeness_confirmed: true },
+      };
+      let lipsyncCalled = false;
+      const falRes = await assembleAvatarAroll({
+        storyboard: falSb,
+        preparedScenes: [{ scene: falSb.scenes[0], wavPath: fakeWav, dur: 2 }],
+        workDir: join(outDir, 'fal'),
+        lipsyncFn: async ({ outPath }) => {
+          lipsyncCalled = true;
+          writeFileSync(outPath, readFileSync(fakeClip));
+          return { outPath };
+        },
+      });
+      assert.equal(lipsyncCalled, true);
+      assert.equal(falRes.assembled, true);
+      assert.equal(falRes.segments.get(1).provider, 'fal-latentsync');
+    } finally {
+      if (prevFal === undefined) delete process.env.FAL_KEY;
+      else process.env.FAL_KEY = prevFal;
+    }
+  } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
 });

@@ -1,0 +1,113 @@
+{
+  "storyboard_id": "sb_saskatoon_story_v3_01",
+  "business_id": "3a08be3b-9e34-4c10-ab4b-a79ddbc2b544",
+  "version": 2,
+  "hash": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+  "mode": "story",
+  "platform": "instagram_reel",
+  "target_platforms": ["instagram", "facebook", "tiktok", "youtube"],
+  "aspect": "9:16",
+  "target_seconds": 30,
+  "style_id": "preset:realtor-trust",
+  "voice": {
+    "provider": "elevenlabs",
+    "voice_id": "voice_hasan_clone_01",
+    "voice_name": "Hasan Clone",
+    "draft": false,
+    "model_id": "eleven_v3",
+    "settings": {
+      "stability": 0.45,
+      "similarity_boost": 0.8,
+      "style": 0.2,
+      "speed": 1.05
+    }
+  },
+  "media_approved_hash": "sha256:1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff",
+  "audio": {
+    "sfx": [
+      {
+        "scene_n": 1,
+        "prompt": "subtle low cinematic riser into soft paper rustle",
+        "duration_s": 1.5
+      }
+    ],
+    "music": {
+      "prompt": "warm understated acoustic piano and soft pulse, modern documentary feel, no vocals",
+      "length_ms": 30000,
+      "duck_db": -8
+    }
+  },
+  "footage_ids": [],
+  "cover": {
+    "title": "Why Offers Fail in Saskatoon",
+    "subtitle": "The 1 clause buyers overlook",
+    "frame_style": "hook_card",
+    "safe_zone": "center_4x5_in_9x16",
+    "timestamp_ms": 0
+  },
+  "caption": "One missed financing clause can cost you your Saskatoon deposit. Here is what to verify before you sign. Hasan Sharif, REALTOR | eXp Realty.",
+  "hashtags": ["#SaskatoonRealEstate", "#YXE", "#HomeBuyingTips"],
+  "cta": "Comment CLAUSE and I will send the buyer offer checklist.",
+  "caption_rules": {
+    "ban_phrases": ["shared for fun", "AI-written lines", "Claude Opus 5.5"],
+    "allow_compliance_disclaimer": true
+  },
+  "scenes": [
+    {
+      "n": 1,
+      "script": "Most Saskatoon buyers check the price twice and skim the financing condition once.",
+      "on_screen_text": "The 1 Clause Buyers Skim",
+      "visual": "hook_title_card",
+      "seconds": 6.0,
+      "note": null,
+      "status": "ok",
+      "media": {
+        "kind": "motion",
+        "layout": "full",
+        "asset_id": "ast_scene1_motion_01",
+        "gen": {
+          "provider": "fal",
+          "model": "fal-ai/kling-video/v2.6/pro/image-to-video",
+          "prompt": "slow push-in over sunlit kitchen table with house keys and pen, warm natural light",
+          "seconds": 5
+        }
+      }
+    },
+    {
+      "n": 2,
+      "script": "Your lender needs clear business days for appraisal and income verification, not calendar days.",
+      "on_screen_text": "Business Days vs Calendar Days",
+      "visual": "stat_callout",
+      "seconds": 10.0,
+      "note": null,
+      "status": "ok",
+      "media": {
+        "kind": "still",
+        "layout": "split_top",
+        "asset_id": "ast_scene2_still_01",
+        "gen": {
+          "provider": "fal",
+          "model": "fal-ai/flux/schnell",
+          "prompt": "clean editorial photograph of a Saskatoon residential street in golden morning light"
+        }
+      }
+    },
+    {
+      "n": 3,
+      "script": "Comment CLAUSE and I will send my Saskatchewan buyer offer checklist.",
+      "on_screen_text": "Comment CLAUSE",
+      "visual": "cta_end_card",
+      "seconds": 6.0,
+      "note": null,
+      "status": "ok",
+      "media": {
+        "kind": "theme",
+        "layout": "full"
+      }
+    }
+  ],
+  "compliance": {
+    "claims_sourced": true,
+    "disclaimer": "General Saskatchewan real estate guidance. Confirm legal contract terms with your lawyer."
+  }
+}

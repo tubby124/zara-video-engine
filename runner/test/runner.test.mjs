@@ -2,11 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runOnce } from '../cli.mjs';
-import { parseBusinessIds, runDaemonLoop } from '../daemon.mjs';
+import {
+  applyDownloadedMediaToStoryboard,
+  downloadClaimMedia,
+  runOnce,
+  syncVoicesToServer,
+} from '../cli.mjs';
+import { checkMemoryHeadroom, parseBusinessIds, runDaemonLoop } from '../daemon.mjs';
 import { readKeychainSecret, scrubSecrets } from '../scrub.mjs';
 import { convertShotpackToStoryboard } from '../../director/shotpack-to-storyboard.mjs';
 import { validateStoryboardContract } from '../../engine/bin/contract-check.mjs';
@@ -237,22 +243,37 @@ test('runner scrubs API keys and bearer tokens from /fail messages and logs', as
   }
 });
 
-test('runner overrides kokoro storyboard to elevenlabs when voiceId is provided and scrubs ELEVENLABS_API_KEY on failure', async () => {
-  const storyboard = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+test('runner refuses global voiceId override unless ZARA_RUNNER_DEV=1, honors approved storyboard elevenlabs voice, and scrubs ELEVENLABS_API_KEY on failure', async () => {
+  const baseSb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-saskatoon-faceless.json'), 'utf8'));
+  const elSb = {
+    ...baseSb,
+    voice: { provider: 'elevenlabs', voice_id: 'voice_approved_clone', draft: false, model_id: 'eleven_v3' },
+  };
   const styleProfile = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/realtor-trust.json'), 'utf8'));
-  const mock = createMockServer({ storyboard, styleProfile });
+  const mock = createMockServer({ storyboard: elSb, styleProfile });
   await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
 
   const fakeElKey = 'xi-secret-elevenlabs-987654321';
   const prevElKey = process.env.ELEVENLABS_API_KEY;
   try {
-    process.env.ELEVENLABS_API_KEY = fakeElKey;
     const serverUrl = `http://127.0.0.1:${mock.server.address().port}`;
+    await assert.rejects(
+      () => runOnce({
+        serverUrl,
+        token: 'tok_runner_override_1234',
+        voiceId: 'voice_override_blocked',
+        allowDevVoiceOverride: false,
+        renderFn: stubRender,
+        logFn: () => {},
+      }),
+      (err) => err?.code === 'VOICE_OVERRIDE_FORBIDDEN',
+    );
+
+    process.env.ELEVENLABS_API_KEY = fakeElKey;
     let seenVoice = null;
     const okRes = await runOnce({
       serverUrl,
       token: 'tok_runner_override_1234',
-      voiceId: 'voice_clone_test',
       heartbeatIntervalMs: 50,
       renderFn: async (args) => {
         seenVoice = args.storyboard.voice;
@@ -261,7 +282,27 @@ test('runner overrides kokoro storyboard to elevenlabs when voiceId is provided 
       logFn: () => {},
     });
     assert.equal(okRes.status, 'completed');
-    assert.deepEqual(seenVoice, { provider: 'elevenlabs', voice_id: 'voice_clone_test', draft: false });
+    assert.deepEqual(seenVoice, { provider: 'elevenlabs', voice_id: 'voice_approved_clone', draft: false, model_id: 'eleven_v3' });
+    assert.ok(mock.completions[0].engine_commit);
+    assert.ok(mock.completions[0].runner_id);
+
+    // Dev override works only when explicitly allowed
+    mock.jobs[0].status = 'queued';
+    let devSeenVoice = null;
+    const devRes = await runOnce({
+      serverUrl,
+      token: 'tok_runner_override_1234',
+      voiceId: 'voice_dev_test',
+      allowDevVoiceOverride: true,
+      heartbeatIntervalMs: 50,
+      renderFn: async (args) => {
+        devSeenVoice = args.storyboard.voice;
+        return stubRender(args);
+      },
+      logFn: () => {},
+    });
+    assert.equal(devRes.status, 'completed');
+    assert.equal(devSeenVoice.voice_id, 'voice_dev_test');
 
     // Also verify secret scrubbing when ElevenLabs render fails
     mock.jobs[0].status = 'queued';
@@ -270,7 +311,6 @@ test('runner overrides kokoro storyboard to elevenlabs when voiceId is provided 
     const failRes = await runOnce({
       serverUrl,
       token: 'tok_runner_override_1234',
-      voiceId: 'voice_clone_test',
       heartbeatIntervalMs: 50,
       renderFn: async () => {
         throw new Error(`ElevenLabs error with key ${fakeElKey}`);
@@ -432,6 +472,8 @@ test('runDaemonLoop drains completed jobs immediately, sleeps on idle, and backs
     maxBackoffMs: 4000,
     maxIterations: 4,
     signal: controller.signal,
+    memoryCheckFn: () => ({ ok: true }),
+    syncVoicesFn: null,
     logFn: (m) => logs.push(m),
     sleepFn: async (ms) => {
       sleeps.push(ms);
@@ -484,6 +526,8 @@ test('runDaemonLoop polls multiple businesses round-robin, drains queued jobs wi
     businessIds: FOUR_BUSINESS_IDS,
     intervalMs: 1000,
     maxIterations: 5,
+    memoryCheckFn: () => ({ ok: true }),
+    syncVoicesFn: null,
     logFn: () => {},
     sleepFn: async (ms) => idleSleeps.push(ms),
     runOnceFn: async ({ businessId }) => {
@@ -510,6 +554,8 @@ test('runDaemonLoop polls multiple businesses round-robin, drains queued jobs wi
     businessIds: FOUR_BUSINESS_IDS,
     intervalMs: 1000,
     maxIterations: 9,
+    memoryCheckFn: () => ({ ok: true }),
+    syncVoicesFn: null,
     logFn: () => {},
     sleepFn: async (ms) => drainSleeps.push(ms),
     runOnceFn: async ({ businessId }) => {
@@ -546,6 +592,8 @@ test('runDaemonLoop polls multiple businesses round-robin, drains queued jobs wi
     intervalMs: 500,
     maxBackoffMs: 2000,
     maxIterations: 3,
+    memoryCheckFn: () => ({ ok: true }),
+    syncVoicesFn: null,
     logFn: (m) => errLogs.push(m),
     sleepFn: async (ms) => errSleeps.push(ms),
     runOnceFn: async ({ businessId }) => {
@@ -600,6 +648,9 @@ test('daemon CLI polls ZARA_RUNNER_BUSINESS_IDS round-robin against local /runne
           ZARA_RUNNER_TOKEN: secretToken,
           ZARA_RUNNER_BUSINESS_IDS: FOUR_BUSINESS_IDS.join(','),
           ZARA_RUNNER_BUSINESS_ID: 'legacy-single-id-should-be-ignored',
+          ZARA_RUNNER_SKIP_VOICE_SYNC: '1',
+          ZARA_RUNNER_MIN_FREE_PCT: '0',
+          ZARA_RUNNER_MAX_SWAP_MB: '999999',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
@@ -635,6 +686,226 @@ test('daemon CLI polls ZARA_RUNNER_BUSINESS_IDS round-robin against local /runne
     if (child && child.exitCode === null) {
       child.kill('SIGKILL');
     }
+    server.close();
+  }
+});
+
+test('runner keyMode=zara sets job proxy bases, never reads Keychain, and restores env after render', async () => {
+  const storyboard = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-elevenlabs-v3.json'), 'utf8'));
+  const styleProfile = JSON.parse(readFileSync(join(REPO_ROOT, 'presets/realtor-trust.json'), 'utf8'));
+  const proxyToken = 'tok_job_proxy_secret_abcdef';
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    for await (const _ of req) {}
+    const base = `http://127.0.0.1:${server.address().port}`;
+    if (req.method === 'POST' && url.pathname === '/runner/claim') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        job_id: 'vjob_proxy_01',
+        key_mode: 'zara',
+        proxy_token: proxyToken,
+        storyboard,
+        style_profile: styleProfile,
+        video_upload_url: `${base}/upload/video/upl_v`,
+        cover_upload_url: `${base}/upload/cover/upl_c`,
+        contact_sheet_upload_url: `${base}/upload/sheet/upl_s`,
+      }));
+      return;
+    }
+    if (req.method === 'PUT') {
+      res.writeHead(200, { 'content-type': 'application/json', 'x-upload-id': 'upl_ok' });
+      res.end(JSON.stringify({ upload_id: 'upl_ok' }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+
+  let keychainCalled = false;
+  let capturedEnv = null;
+  const prevElBase = process.env.ELEVENLABS_API_BASE;
+  const prevElKey = process.env.ELEVENLABS_API_KEY;
+  try {
+    const serverUrl = `http://127.0.0.1:${server.address().port}`;
+    const res = await runOnce({
+      serverUrl,
+      token: 'zk_runner_scope_token_1234',
+      keyMode: 'zara',
+      heartbeatIntervalMs: 50,
+      readSecretFn: () => {
+        keychainCalled = true;
+        return 'should-never-be-called';
+      },
+      renderFn: async (args) => {
+        capturedEnv = {
+          ELEVENLABS_API_BASE: process.env.ELEVENLABS_API_BASE,
+          ELEVENLABS_API_KEY: process.env.ELEVENLABS_API_KEY,
+          FAL_QUEUE_BASE: process.env.FAL_QUEUE_BASE,
+          FAL_STORAGE_BASE: process.env.FAL_STORAGE_BASE,
+          FAL_KEY: process.env.FAL_KEY,
+        };
+        return stubRender(args);
+      },
+      logFn: () => {},
+    });
+    assert.equal(res.status, 'completed');
+    assert.equal(keychainCalled, false);
+    assert.equal(capturedEnv.ELEVENLABS_API_BASE, `${serverUrl}/runner/jobs/vjob_proxy_01/proxy/elevenlabs/v1`);
+    assert.equal(capturedEnv.ELEVENLABS_API_KEY, proxyToken);
+    assert.equal(capturedEnv.FAL_QUEUE_BASE, `${serverUrl}/runner/jobs/vjob_proxy_01/proxy/fal/queue`);
+    assert.equal(capturedEnv.FAL_KEY, proxyToken);
+    // Env restored cleanly
+    assert.equal(process.env.ELEVENLABS_API_BASE, prevElBase);
+    assert.equal(process.env.ELEVENLABS_API_KEY, prevElKey);
+  } finally {
+    server.close();
+  }
+});
+
+test('runner downloadClaimMedia verifies sha256, rejects tampered bytes with MEDIA_INTEGRITY, and attaches runtime paths', async () => {
+  const payload = Buffer.from('fake-still-image-bytes');
+  const goodSha = createHash('sha256').update(payload).digest('hex');
+  const mediaServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'image/jpeg' });
+    res.end(payload);
+  });
+  await new Promise((r) => mediaServer.listen(0, '127.0.0.1', r));
+
+  try {
+    const base = `http://127.0.0.1:${mediaServer.address().port}`;
+    const jobDir = join(REPO_ROOT, '.tmp-media-test-' + Date.now());
+    const downloaded = await downloadClaimMedia({
+      media: [{ asset_id: 'ast_1', url: `${base}/scene1.jpg`, sha256: `sha256:${goodSha}`, scene_n: 1, role: 'still' }],
+      jobDir,
+    });
+    assert.equal(downloaded.length, 1);
+    assert.equal(downloaded[0].sha256, goodSha);
+
+    const sb = JSON.parse(readFileSync(join(REPO_ROOT, 'contracts/examples/storyboard-elevenlabs-v3.json'), 'utf8'));
+    const hydrated = applyDownloadedMediaToStoryboard(sb, downloaded);
+    assert.equal(hydrated.scenes[0].background_image, downloaded[0].localPath);
+    assert.equal(sb.scenes[0].background_image, undefined);
+
+    await assert.rejects(
+      () => downloadClaimMedia({
+        media: [{ asset_id: 'ast_bad', url: `${base}/scene1.jpg`, sha256: '0'.repeat(64), scene_n: 1, role: 'still' }],
+        jobDir,
+      }),
+      (err) => err?.code === 'MEDIA_INTEGRITY',
+    );
+    const { rmSync } = await import('node:fs');
+    rmSync(jobDir, { recursive: true, force: true });
+  } finally {
+    mediaServer.close();
+  }
+});
+
+test('checkMemoryHeadroom enforces 20% free / 4.5 GB swap floor and runDaemonLoop pauses cleanly', async () => {
+  const darwinLowFree = checkMemoryHeadroom({
+    platform: 'darwin',
+    minFreePct: 20,
+    maxSwapMb: 4608,
+    spawnSyncFn: (cmd) => {
+      if (cmd === 'memory_pressure') return { status: 0, stdout: 'System-wide memory free percentage: 18%\n', stderr: '' };
+      return { status: 0, stdout: 'vm.swapusage: total = 4096.00M  used = 1024.00M  free = 3072.00M\n', stderr: '' };
+    },
+  });
+  assert.equal(darwinLowFree.ok, false);
+  assert.equal(darwinLowFree.freePct, 18);
+
+  const darwinHighSwap = checkMemoryHeadroom({
+    platform: 'darwin',
+    minFreePct: 20,
+    maxSwapMb: 4608,
+    spawnSyncFn: (cmd) => {
+      if (cmd === 'memory_pressure') return { status: 0, stdout: 'System-wide memory free percentage: 35%\n', stderr: '' };
+      return { status: 0, stdout: 'vm.swapusage: total = 6144.00M  used = 5120.00M  free = 1024.00M\n', stderr: '' };
+    },
+  });
+  assert.equal(darwinHighSwap.ok, false);
+  assert.equal(darwinHighSwap.swapUsedMb, 5120);
+
+  const linuxOk = checkMemoryHeadroom({
+    platform: 'linux',
+    minFreePct: 20,
+    maxSwapMb: 4608,
+    readFileSyncFn: () => 'MemTotal: 8000000 kB\nMemAvailable: 3200000 kB\nSwapTotal: 2000000 kB\nSwapFree: 1500000 kB\n',
+  });
+  assert.equal(linuxOk.ok, true);
+  assert.equal(linuxOk.freePct, 40);
+
+  const logs = [];
+  let claims = 0;
+  let checks = 0;
+  await runDaemonLoop({
+    serverUrl: 'http://127.0.0.1:9999',
+    token: 'tok_mem_test',
+    businessIds: ['biz-1'],
+    maxIterations: 3,
+    memoryCheckFn: () => {
+      checks++;
+      if (checks <= 2) return { ok: false, freePct: 14, swapUsedMb: 5000, reason: 'free memory 14% below floor 20%' };
+      return { ok: true, freePct: 32, swapUsedMb: 1200, reason: null };
+    },
+    syncVoicesFn: null,
+    runOnceFn: async () => {
+      claims++;
+      return { status: 'idle' };
+    },
+    sleepFn: async () => {},
+    logFn: (m) => logs.push(m),
+  });
+  assert.equal(claims, 1);
+  // Logged pause transition only once across two paused iterations
+  assert.equal(logs.filter((l) => l.includes('Pausing claim')).length, 1);
+  assert.equal(logs.filter((l) => l.includes('RAM headroom restored')).length, 1);
+});
+
+test('syncVoicesToServer fetches ElevenLabs v2 voices (with v1 fallback) and posts safe fields without secrets', async () => {
+  const syncedPayloads = [];
+  const fakeKey = 'xi-secret-voice-sync-key-1234';
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+    if (req.method === 'GET' && url.pathname === '/v2/voices') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        voices: [
+          { voice_id: 'v_1', name: 'Hasan Clone', category: 'cloned', preview_url: 'https://cdn.example/v1.mp3', labels: { accent: 'canadian' } },
+        ],
+        has_more: false,
+      }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/runner/voices/sync') {
+      syncedPayloads.push(body);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const result = await syncVoicesToServer({
+      serverUrl: base,
+      token: 'zk_test_sync_token_9999',
+      businessIds: ['biz-a', 'biz-b'],
+      apiKey: fakeKey,
+      apiBase: `${base}/v1`,
+      logFn: () => {},
+    });
+    assert.equal(result.synced, 2);
+    assert.equal(result.voicesCount, 1);
+    assert.equal(syncedPayloads.length, 2);
+    assert.equal(JSON.stringify(syncedPayloads).includes(fakeKey), false);
+    assert.deepEqual(Object.keys(syncedPayloads[0].voices[0]).sort(), ['category', 'labels', 'name', 'preview_url', 'voice_id']);
+  } finally {
     server.close();
   }
 });

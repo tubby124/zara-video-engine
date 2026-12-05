@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /*
- * Zara Video Engine — 24/7 Companion Runner Daemon (Green Bean)
- * Polls /runner/claim in a steady loop, drains back-to-back jobs immediately,
- * backs off on transient errors, and never logs secrets.
+ * Zara Video Engine: 24/7 Companion and Hosted Runner Daemon (v1.1)
+ * Polls /runner/claim in a steady loop, guards 8 GB RAM headroom (20% free / 4.5 GB swap),
+ * syncs ElevenLabs voice catalogs in local mode, drains back-to-back jobs, and never logs secrets.
  */
-import { runOnce } from './cli.mjs';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { getEngineCommit, getRunnerId, runOnce, syncVoicesToServer } from './cli.mjs';
 import { readKeychainSecret, scrubSecrets } from './scrub.mjs';
 
 function defaultSleep(ms, signal) {
@@ -45,18 +47,96 @@ export function parseBusinessIds({ businessIds, businessId } = {}) {
   return splitIds(businessId);
 }
 
+function parseSwapMb(text) {
+  const match = /used\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*([KMG])/i.exec(String(text || ''));
+  if (!match) return null;
+  const val = Number(match[1]);
+  const unit = match[2].toUpperCase();
+  if (unit === 'G') return Math.round(val * 1024);
+  if (unit === 'M') return Math.round(val);
+  return Math.round(val / 1024);
+}
+
+export function checkMemoryHeadroom({
+  minFreePct = Number(process.env.ZARA_RUNNER_MIN_FREE_PCT ?? 20),
+  maxSwapMb = Number(process.env.ZARA_RUNNER_MAX_SWAP_MB ?? 4608),
+  platform = process.platform,
+  spawnSyncFn = spawnSync,
+  readFileSyncFn = readFileSync,
+} = {}) {
+  let freePct = null;
+  let swapUsedMb = null;
+
+  if (platform === 'darwin') {
+    const mp = spawnSyncFn('memory_pressure', ['-Q'], { encoding: 'utf8', timeout: 3000 });
+    const mpOut = `${mp?.stdout || ''}\n${mp?.stderr || ''}`;
+    const pctMatch = /System-wide memory free percentage:\s*(\d+)%/i.exec(mpOut);
+    if (pctMatch) freePct = Number(pctMatch[1]);
+
+    const sw = spawnSyncFn('sysctl', ['vm.swapusage'], { encoding: 'utf8', timeout: 3000 });
+    if (sw?.status === 0) swapUsedMb = parseSwapMb(sw.stdout);
+  } else if (platform === 'linux') {
+    try {
+      const info = String(readFileSyncFn('/proc/meminfo', 'utf8'));
+      const num = (key) => {
+        const m = new RegExp(`^${key}:\\s*(\\d+)\\s*kB`, 'm').exec(info);
+        return m ? Number(m[1]) : null;
+      };
+      const memTotal = num('MemTotal');
+      const memAvail = num('MemAvailable') ?? num('MemFree');
+      const swapTotal = num('SwapTotal');
+      const swapFree = num('SwapFree');
+      if (memTotal && memAvail !== null) {
+        freePct = Math.round((memAvail / memTotal) * 100);
+      }
+      if (swapTotal !== null && swapFree !== null) {
+        swapUsedMb = Math.round(Math.max(0, swapTotal - swapFree) / 1024);
+      }
+    } catch {
+      // Fall through as ok when /proc/meminfo is unavailable
+    }
+  }
+
+  if (freePct !== null && freePct < minFreePct) {
+    return {
+      ok: false,
+      freePct,
+      swapUsedMb,
+      reason: `free memory ${freePct}% below floor ${minFreePct}%`,
+    };
+  }
+  if (swapUsedMb !== null && swapUsedMb > maxSwapMb) {
+    return {
+      ok: false,
+      freePct,
+      swapUsedMb,
+      reason: `swap used ${swapUsedMb} MiB exceeds cap ${maxSwapMb} MiB`,
+    };
+  }
+  return { ok: true, freePct, swapUsedMb, reason: null };
+}
+
 export async function runDaemonLoop({
   serverUrl,
   token,
   businessId,
   businessIds,
+  keyMode = process.env.ZARA_RUNNER_KEY_MODE || 'local',
+  allowDevVoiceOverride = process.env.ZARA_RUNNER_DEV === '1',
   voiceProvider,
   voiceId,
+  runnerId = getRunnerId(),
+  engineCommit = getEngineCommit(),
   intervalMs = 15_000,
   maxBackoffMs = 60_000,
+  voiceSyncIntervalMs = 6 * 60 * 60 * 1000,
   maxIterations = Infinity,
   runOnceFn = runOnce,
   sleepFn = defaultSleep,
+  memoryCheckFn = checkMemoryHeadroom,
+  syncVoicesFn = syncVoicesToServer,
+  readSecretFn = readKeychainSecret,
+  nowFn = Date.now,
   logFn = console.log,
   signal,
 }) {
@@ -66,10 +146,53 @@ export async function runDaemonLoop({
   let idleStreak = 0;
   let iterations = 0;
   let errorStreak = 0;
+  let pausedForMemory = false;
+  let lastVoiceSyncAt = 0;
   const secrets = [token];
+
+  const maybeSyncVoices = async () => {
+    if (keyMode !== 'local' || resolvedIds.length === 0 || !syncVoicesFn) return;
+    if (process.env.ZARA_RUNNER_SKIP_VOICE_SYNC === '1') return;
+    const now = nowFn();
+    if (lastVoiceSyncAt > 0 && now - lastVoiceSyncAt < voiceSyncIntervalMs) return;
+    lastVoiceSyncAt = now;
+    const elevenKey = readSecretFn('elevenlabs-api');
+    if (!elevenKey) return;
+    secrets.push(elevenKey);
+    try {
+      await syncVoicesFn({
+        serverUrl,
+        token,
+        businessIds: resolvedIds,
+        apiKey: elevenKey,
+        logFn,
+      });
+    } catch (err) {
+      const safe = scrubSecrets(err?.message || String(err), secrets);
+      logFn(`[zara-daemon] Voice sync skipped: ${safe}`);
+    }
+  };
 
   while (iterations < maxIterations && !signal?.aborted) {
     iterations++;
+    await maybeSyncVoices();
+
+    const mem = memoryCheckFn ? memoryCheckFn() : { ok: true };
+    if (!mem.ok) {
+      if (!pausedForMemory) {
+        pausedForMemory = true;
+        logFn(`[zara-daemon] Pausing claim (RAM guard): ${mem.reason}`);
+      }
+      if (iterations < maxIterations && !signal?.aborted) {
+        await sleepFn(intervalMs, signal);
+      }
+      continue;
+    }
+    if (pausedForMemory) {
+      pausedForMemory = false;
+      logFn(`[zara-daemon] RAM headroom restored (free ${mem.freePct ?? '?'}%, swap ${mem.swapUsedMb ?? '?'} MiB); resuming claims.`);
+    }
+
     const currentBusinessId = targets[cursor];
     cursor = (cursor + 1) % targets.length;
     let result;
@@ -78,8 +201,11 @@ export async function runDaemonLoop({
         serverUrl,
         token,
         businessId: currentBusinessId,
-        voiceProvider,
-        voiceId,
+        keyMode,
+        allowDevVoiceOverride,
+        ...(allowDevVoiceOverride ? { voiceProvider, voiceId } : {}),
+        runnerId,
+        engineCommit,
         logFn,
       });
       errorStreak = 0;
@@ -123,6 +249,7 @@ async function main() {
 
   const serverUrl = flags.server || process.env.ZARA_RUNNER_SERVER || 'https://zarastudio.hasansharif.ca';
   const token = flags.token || process.env.ZARA_RUNNER_TOKEN || readKeychainSecret('zara-runner-token');
+  const keyMode = flags['key-mode'] || process.env.ZARA_RUNNER_KEY_MODE || 'local';
   const cliBusinesses = flags.businesses || flags['business-ids'];
   const cliBusiness = flags.business;
   const businessIds = cliBusinesses
@@ -133,12 +260,13 @@ async function main() {
           businessIds: process.env.ZARA_RUNNER_BUSINESS_IDS,
           businessId: process.env.ZARA_RUNNER_BUSINESS_ID,
         });
+  const allowDevVoiceOverride = process.env.ZARA_RUNNER_DEV === '1';
   const voiceProvider = flags['voice-provider'] || process.env.ZARA_RUNNER_VOICE_PROVIDER;
   const voiceId = flags['voice-id'] || process.env.ZARA_RUNNER_VOICE_ID;
   const intervalMs = Number(flags['interval-ms'] || process.env.ZARA_RUNNER_INTERVAL_MS || 15_000);
 
   if (!serverUrl || !token) {
-    console.error('Usage: zara-runner-daemon [--server <url>] [--token <bearer-token>] [--businesses <id1,id2,...> | --business <id>] [--interval-ms 15000]');
+    console.error('Usage: zara-runner-daemon [--server <url>] [--token <bearer-token>] [--key-mode local|zara] [--businesses <id1,id2,...> | --business <id>] [--interval-ms 15000]');
     console.error('Tip: store token in macOS Keychain under service "zara-runner-token" or set ZARA_RUNNER_TOKEN; use ZARA_RUNNER_BUSINESS_IDS for round-robin polling.');
     process.exit(1);
   }
@@ -153,11 +281,13 @@ async function main() {
     : businessIds.length === 1
       ? ` (business ${businessIds[0]})`
       : '';
-  console.log(`[zara-daemon] Polling ${serverUrl}${scopeLabel} every ${intervalMs}ms`);
+  console.log(`[zara-daemon] Polling ${serverUrl}${scopeLabel} every ${intervalMs}ms (keyMode=${keyMode}, commit=${getEngineCommit()})`);
   await runDaemonLoop({
     serverUrl,
     token,
     businessIds,
+    keyMode,
+    allowDevVoiceOverride,
     voiceProvider,
     voiceId,
     intervalMs,
@@ -168,7 +298,11 @@ async function main() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {
-    console.error(scrubSecrets(err?.message || String(err), [process.env.ZARA_RUNNER_TOKEN, process.env.ELEVENLABS_API_KEY]));
+    console.error(scrubSecrets(err?.message || String(err), [
+      process.env.ZARA_RUNNER_TOKEN,
+      process.env.ELEVENLABS_API_KEY,
+      process.env.FAL_KEY,
+    ]));
     process.exit(1);
   });
 }

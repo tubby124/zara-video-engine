@@ -84,8 +84,40 @@ export function validateStoryboardContract(sb) {
   if (typeof sb.hash !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(sb.hash)) {
     errors.push('Invalid sha256 hash');
   }
-  if (!['faceless', 'footage', 'story'].includes(sb.mode)) {
+  if (!['faceless', 'footage', 'story', 'avatar'].includes(sb.mode)) {
     errors.push(`Invalid mode '${sb.mode}'`);
+  }
+  if (sb.media_approved_hash !== undefined && sb.media_approved_hash !== null) {
+    if (typeof sb.media_approved_hash !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(sb.media_approved_hash)) {
+      errors.push('Invalid media_approved_hash');
+    }
+  }
+  if (sb.voice && typeof sb.voice === 'object') {
+    if (!['kokoro', 'elevenlabs'].includes(sb.voice.provider)) {
+      errors.push(`Invalid voice.provider '${sb.voice.provider}'`);
+    }
+    if (
+      sb.voice.model_id !== undefined &&
+      !['eleven_v3', 'eleven_multilingual_v2', 'eleven_flash_v2_5'].includes(sb.voice.model_id)
+    ) {
+      errors.push(`Invalid voice.model_id '${sb.voice.model_id}'`);
+    }
+    if (sb.voice.settings !== undefined && sb.voice.settings !== null) {
+      const s = sb.voice.settings;
+      for (const k of ['stability', 'similarity_boost', 'style']) {
+        if (s[k] !== undefined && (typeof s[k] !== 'number' || s[k] < 0 || s[k] > 1)) {
+          errors.push(`Invalid voice.settings.${k}`);
+        }
+      }
+      if (s.speed !== undefined && (typeof s.speed !== 'number' || s.speed < 0.7 || s.speed > 1.3)) {
+        errors.push('Invalid voice.settings.speed');
+      }
+    }
+  }
+  if (sb.character !== undefined && sb.character !== null) {
+    if (typeof sb.character !== 'object' || !sb.character.name || !['fal', 'heygen'].includes(sb.character.provider)) {
+      errors.push('Invalid character block');
+    }
   }
   if (!Array.isArray(sb.target_platforms) || sb.target_platforms.length === 0) {
     errors.push('target_platforms must be a non-empty array');
@@ -126,6 +158,21 @@ export function validateStoryboardContract(sb) {
       if (!Number.isInteger(scene.n) || scene.n < 1) errors.push('scene.n must be integer >= 1');
       if (typeof scene.script !== 'string' || !scene.script.trim()) errors.push(`scene ${scene.n} missing script`);
       if (typeof scene.seconds !== 'number' || scene.seconds <= 0) errors.push(`scene ${scene.n} invalid seconds`);
+      if (scene.media !== undefined && scene.media !== null) {
+        if (scene.media.kind !== undefined && !['theme', 'footage', 'still', 'motion', 'avatar'].includes(scene.media.kind)) {
+          errors.push(`scene ${scene.n} invalid media.kind`);
+        }
+        if (scene.media.layout !== undefined && !['full', 'pip', 'split_top', 'split_bottom'].includes(scene.media.layout)) {
+          errors.push(`scene ${scene.n} invalid media.layout`);
+        }
+        if (
+          Number.isInteger(scene.media.footage_in_ms) &&
+          Number.isInteger(scene.media.footage_out_ms) &&
+          scene.media.footage_out_ms <= scene.media.footage_in_ms
+        ) {
+          errors.push(`scene ${scene.n} invalid footage trim range`);
+        }
+      }
     }
   }
   return errors;

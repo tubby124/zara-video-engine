@@ -43,6 +43,11 @@ function validatePlatformCapabilities(caps) {
   return errors;
 }
 
+const VALID_MODES = ["faceless", "footage", "story", "avatar"];
+const VALID_VOICE_MODELS = ["eleven_v3", "eleven_multilingual_v2", "eleven_flash_v2_5"];
+const VALID_MEDIA_KINDS = ["theme", "footage", "still", "motion", "avatar"];
+const VALID_MEDIA_LAYOUTS = ["full", "pip", "split_top", "split_bottom"];
+
 function validateStoryboard(sb) {
   const errors = [];
   const required = [
@@ -74,6 +79,66 @@ function validateStoryboard(sb) {
   }
   if (typeof sb.hash !== "string" || !/^sha256:[a-f0-9]{64}$/.test(sb.hash)) {
     errors.push("Invalid sha256 hash");
+  }
+  if (!VALID_MODES.includes(sb.mode)) {
+    errors.push(`Invalid mode '${sb.mode}'`);
+  }
+  if (sb.media_approved_hash !== undefined && sb.media_approved_hash !== null) {
+    if (typeof sb.media_approved_hash !== "string" || !/^sha256:[a-f0-9]{64}$/.test(sb.media_approved_hash)) {
+      errors.push("Invalid media_approved_hash");
+    }
+  }
+  if (sb.voice && typeof sb.voice === "object") {
+    if (!["kokoro", "elevenlabs"].includes(sb.voice.provider)) {
+      errors.push(`Invalid voice.provider '${sb.voice.provider}'`);
+    }
+    if (sb.voice.model_id !== undefined && !VALID_VOICE_MODELS.includes(sb.voice.model_id)) {
+      errors.push(`Invalid voice.model_id '${sb.voice.model_id}'`);
+    }
+    if (sb.voice.settings !== undefined) {
+      const s = sb.voice.settings;
+      if (!s || typeof s !== "object") {
+        errors.push("voice.settings must be an object");
+      } else {
+        for (const k of ["stability", "similarity_boost", "style"]) {
+          if (s[k] !== undefined && (typeof s[k] !== "number" || s[k] < 0 || s[k] > 1)) {
+            errors.push(`voice.settings.${k} must be between 0 and 1`);
+          }
+        }
+        if (s.speed !== undefined && (typeof s.speed !== "number" || s.speed < 0.7 || s.speed > 1.3)) {
+          errors.push("voice.settings.speed must be between 0.7 and 1.3");
+        }
+      }
+    }
+  }
+  if (sb.audio !== undefined && sb.audio !== null) {
+    if (typeof sb.audio !== "object") {
+      errors.push("audio must be an object");
+    } else {
+      if (sb.audio.sfx !== undefined) {
+        if (!Array.isArray(sb.audio.sfx)) {
+          errors.push("audio.sfx must be an array");
+        } else {
+          for (const item of sb.audio.sfx) {
+            if (!Number.isInteger(item?.scene_n) || item.scene_n < 1) errors.push("audio.sfx[].scene_n must be integer >= 1");
+            if (typeof item?.prompt !== "string" || !item.prompt.trim()) errors.push("audio.sfx[].prompt required");
+          }
+        }
+      }
+      if (sb.audio.music !== undefined && sb.audio.music !== null) {
+        if (typeof sb.audio.music.prompt !== "string" || !sb.audio.music.prompt.trim()) {
+          errors.push("audio.music.prompt required");
+        }
+        if (!Number.isInteger(sb.audio.music.length_ms) || sb.audio.music.length_ms < 3000) {
+          errors.push("audio.music.length_ms must be integer >= 3000");
+        }
+      }
+    }
+  }
+  if (sb.character !== undefined && sb.character !== null) {
+    if (typeof sb.character !== "object" || !sb.character.name || !["fal", "heygen"].includes(sb.character.provider)) {
+      errors.push("character requires name and provider (fal|heygen)");
+    }
   }
   if (!Array.isArray(sb.target_platforms) || sb.target_platforms.length === 0) {
     errors.push("target_platforms must be a non-empty array");
@@ -114,6 +179,30 @@ function validateStoryboard(sb) {
   }
   if (!Array.isArray(sb.scenes) || sb.scenes.length === 0) {
     errors.push("scenes must be non-empty array");
+  } else {
+    for (const sc of sb.scenes) {
+      if (sc.media !== undefined && sc.media !== null) {
+        if (sc.media.kind !== undefined && !VALID_MEDIA_KINDS.includes(sc.media.kind)) {
+          errors.push(`scene ${sc.n} invalid media.kind '${sc.media.kind}'`);
+        }
+        if (sc.media.layout !== undefined && !VALID_MEDIA_LAYOUTS.includes(sc.media.layout)) {
+          errors.push(`scene ${sc.n} invalid media.layout '${sc.media.layout}'`);
+        }
+        if (sc.media.footage_in_ms !== undefined && (!Number.isInteger(sc.media.footage_in_ms) || sc.media.footage_in_ms < 0)) {
+          errors.push(`scene ${sc.n} invalid media.footage_in_ms`);
+        }
+        if (sc.media.footage_out_ms !== undefined && (!Number.isInteger(sc.media.footage_out_ms) || sc.media.footage_out_ms < 1)) {
+          errors.push(`scene ${sc.n} invalid media.footage_out_ms`);
+        }
+        if (
+          Number.isInteger(sc.media.footage_in_ms) &&
+          Number.isInteger(sc.media.footage_out_ms) &&
+          sc.media.footage_out_ms <= sc.media.footage_in_ms
+        ) {
+          errors.push(`scene ${sc.n} media.footage_out_ms must be > footage_in_ms`);
+        }
+      }
+    }
   }
   return errors;
 }
@@ -189,11 +278,13 @@ function validateContentHarness(ch) {
   return errors;
 }
 
+let passed = 0;
 let failures = 0;
 
 function check(label, errs, expectValid) {
   const ok = expectValid ? errs.length === 0 : errs.length > 0;
   if (ok) {
+    passed++;
     console.log(`PASS: ${label}${expectValid ? "" : ` (rejected as expected: ${errs.join("; ")})`}`);
   } else {
     failures++;
@@ -204,6 +295,7 @@ function check(label, errs, expectValid) {
 check("platform-cover-capabilities.json", validatePlatformCapabilities(loadJson("platform-cover-capabilities.json")), true);
 check("storyboard-saskatoon-faceless.json", validateStoryboard(loadJson("examples/storyboard-saskatoon-faceless.json")), true);
 check("storyboard-aisa-footage.json", validateStoryboard(loadJson("examples/storyboard-aisa-footage.json")), true);
+check("storyboard-elevenlabs-v3.json", validateStoryboard(loadJson("examples/storyboard-elevenlabs-v3.json")), true);
 check("style-autoglass-bold.json", validateStyleProfile(loadJson("examples/style-autoglass-bold.json")), true);
 check("runner-complete.json", validateRunnerComplete(loadJson("examples/runner-complete.json")), true);
 check(
@@ -225,4 +317,4 @@ if (failures > 0) {
   console.error(`\n${failures} validation check(s) failed.`);
   process.exit(1);
 }
-console.log("\nAll 9 contract checks passed.");
+console.log(`\nAll ${passed} contract checks passed.`);

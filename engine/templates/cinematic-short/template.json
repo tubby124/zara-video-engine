@@ -1,0 +1,20 @@
+{
+  "id": "cinematic-short",
+  "title": "Cinematic short (SHORT-FACTORY edit)",
+  "kind": "direct",
+  "summary": "30-60s 9:16 story short from generated shots: JSON timeline of trims, title cards, glow pulses, VO, ducked music and SFX, then a separate loudness pass to -14 LUFS / TP -2. Port of the box short-template.",
+  "inputs": {
+    "title": "series name, used in the report",
+    "clips": "[{shot, src, in, out, speed?, zoom?: [z0, z1], reverse?, fade_in?, fade_out?}] in story order; Flow audio is always stripped",
+    "cards": "[{png | text, in, out, fade?, y?, size?, color?, font?}] title cards (timeline seconds); text needs ffmpeg drawtext, else pre-render a PNG",
+    "glow": "[{t, dur, amount, sigma?}] glow pulses on the key beat",
+    "black_tail": "seconds of black after the last clip",
+    "audio": "{vo: [{file, t, gain_db?}], music: {file, t?, offset? | swell_at + swell_in_file, gain_db?, fade_in?, fade_out?, duck_db?}, sfx: [{file, t, gain_db?}], silence: [[t0, t1]]}",
+    "loudness": "{target: -14, tp: -2, lra: 11, limit: 0.79}"
+  },
+  "uses": [
+    "ffmpeg + ffprobe only (stdlib Python): renders projects/<project>/out/cut.mp4 directly, plus cut.report.json",
+    "gate_d.py for the machine half of Gate D (contact sheet, ffprobe, loudness, still-stretch check)",
+    "word-pop captions and HUD styles come from a ContentSkills footage storyboard over out/cut.mp4 (README, stage 2)"
+  ]
+}

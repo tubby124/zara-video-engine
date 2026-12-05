@@ -1,0 +1,385 @@
+{
+  "series": "LANTERN",
+  "part": 1,
+  "version": 1,
+  "topic": "letting go",
+  "pitches": [
+    {
+      "id": "A",
+      "premise": "A lantern refuses to leave its branch.",
+      "hook_2s": "A paper lantern whips on a branch in a storm.",
+      "beats": [
+        "Because the storm is rising, the lantern clings harder.",
+        "Because it clings, the twig tears its paper.",
+        "Because the tear spreads, it lets go and rises."
+      ],
+      "why_not_stop": "The branch is the only thing it has ever known; letting go means falling.",
+      "formula": {
+        "hero": "mouthless paper lantern",
+        "stoic_idea": "Seneca: the fates lead the willing",
+        "key_image": "a ring of lanterns above the clouds"
+      }
+    },
+    {
+      "id": "B",
+      "premise": "Same lantern, but the ring is visible from frame 1.",
+      "hook_2s": "A lantern on a branch while a ring of lanterns rises past it.",
+      "beats": [
+        "Because the ring rises, the lantern strains toward it.",
+        "Because it will not let go, the twig tears it.",
+        "Because it finally lets go, it rises into the empty place."
+      ],
+      "why_not_stop": "Staying means fading; going means losing the only branch it trusts.",
+      "formula": {
+        "hero": "mouthless paper lantern",
+        "stoic_idea": "Seneca: the fates lead the willing",
+        "key_image": "a ring of lanterns above the clouds"
+      }
+    },
+    {
+      "id": "C",
+      "premise": "A lantern guards an empty nest.",
+      "hook_2s": "A lantern glows over an empty nest in the rain.",
+      "beats": [
+        "Because the nest is empty, the lantern waits.",
+        "Because it waits, the rain soaks it.",
+        "Because it is soaked, it falls."
+      ],
+      "why_not_stop": "It could just leave, so this fails.",
+      "formula": {
+        "hero": "paper lantern",
+        "stoic_idea": "",
+        "key_image": "empty nest"
+      }
+    }
+  ],
+  "review": {
+    "writer": "claude-writer",
+    "reviewer": "claude-reviewer-separate",
+    "verdicts": {
+      "A": "fail",
+      "B": "pass",
+      "C": "fail"
+    },
+    "notes": "Only B shows what the lantern is missing in the first 2 seconds."
+  },
+  "picked": "B",
+  "storyboard": {
+    "runtime": 40,
+    "frames": [
+      {
+        "id": "F1",
+        "action": "Lumo clings to the branch as wind swings it",
+        "line": "",
+        "muted_read": "A small lantern is stuck on a branch in a storm."
+      },
+      {
+        "id": "F2",
+        "action": "Lumo swings against the trunk",
+        "line": "",
+        "muted_read": "It is being battered."
+      },
+      {
+        "id": "F3",
+        "action": "the lantern ring rises past Lumo",
+        "line": "",
+        "muted_read": "Other lanterns are rising without it."
+      },
+      {
+        "id": "F4",
+        "action": "the paper side tears on the twig",
+        "line": "",
+        "muted_read": "Holding on is hurting it: the paper tears."
+      },
+      {
+        "id": "F5",
+        "action": "Lumo dims and sags",
+        "line": "",
+        "muted_read": "It is fading."
+      },
+      {
+        "id": "F6",
+        "action": "the ring calls from above",
+        "line": "",
+        "muted_read": "The others are calling it up."
+      },
+      {
+        "id": "F7",
+        "action": "Lumo lets go of the twig",
+        "line": "",
+        "muted_read": "It lets go."
+      },
+      {
+        "id": "F8",
+        "action": "Lumo rises through cloud",
+        "line": "",
+        "muted_read": "Letting go lifts it."
+      },
+      {
+        "id": "F9",
+        "action": "Lumo joins the ring",
+        "line": "",
+        "muted_read": "It belongs with them."
+      }
+    ],
+    "silent_stretch": [
+      0,
+      40
+    ]
+  },
+  "continuity": {
+    "characters": [
+      {
+        "name": "Lumo",
+        "lock": "small mouthless cream paper lantern, one amber core",
+        "never": [
+          "face",
+          "mouth"
+        ]
+      }
+    ],
+    "props": [
+      {
+        "name": "ribbon",
+        "material": "flat paper ribbon",
+        "never": [
+          "tube",
+          "string"
+        ]
+      }
+    ],
+    "damage_ref": "stills/tear_ref.png"
+  },
+  "shots": [
+    {
+      "id": "LN01",
+      "start_still": "stills/LN01_start.png",
+      "camera_move": "slow push in",
+      "body_action": "Lumo clings to the branch as wind swings it",
+      "prompt": "Slow push in on Lumo as the storm wind swings the lantern hard on its bent twig. Lumo is a small mouthless cream paper lantern with one warm amber core; no face, no mouth. The flat paper ribbon stays a flat paper ribbon, never a tube. Silent, no speech, no audio.",
+      "guards": [
+        "Lumo stays mouthless.",
+        "Exactly one amber core."
+      ],
+      "state": {
+        "branch": "held",
+        "tear": "none",
+        "ribbon": "on body"
+      },
+      "engine": "Omni 1.2 Flash",
+      "aspect": "9:16",
+      "takes": 2,
+      "regenerations": 0,
+      "props": [
+        "ribbon"
+      ]
+    },
+    {
+      "id": "LN02",
+      "start_still": "stills/LN02_start.png",
+      "camera_move": "orbit",
+      "body_action": "Lumo swings against the trunk",
+      "prompt": "Slow orbit around the bare tree as Lumo swings into the trunk and bounces back. Lumo is a small mouthless cream paper lantern with one warm amber core; no face, no mouth. The flat paper ribbon stays a flat paper ribbon, never a tube. Silent, no speech, no audio.",
+      "guards": [
+        "Lumo stays mouthless.",
+        "Exactly one amber core."
+      ],
+      "state": {
+        "branch": "held",
+        "tear": "none",
+        "ribbon": "on body"
+      },
+      "engine": "Omni 1.2 Flash",
+      "aspect": "9:16",
+      "takes": 2,
+      "regenerations": 0,
+      "props": [
+        "ribbon"
+      ]
+    },
+    {
+      "id": "LN03",
+      "start_still": "stills/LN03_start.png",
+      "camera_move": "crane up",
+      "body_action": "the lantern ring rises past Lumo",
+      "prompt": "Slow crane up as a ring of glowing lanterns rises past the tree into the clouds. No markings on the other lanterns; they are plain paper. Silent, no speech, no audio.",
+      "guards": [
+        "Lumo stays mouthless.",
+        "Exactly one amber core."
+      ],
+      "state": {
+        "branch": "held",
+        "tear": "none",
+        "ribbon": "on body"
+      },
+      "engine": "Omni 1.2 Flash",
+      "aspect": "9:16",
+      "takes": 2,
+      "regenerations": 0,
+      "crowd": true
+    },
+    {
+      "id": "LN04",
+      "start_still": "stills/LN04_start.png",
+      "camera_move": "push in",
+      "body_action": "the paper side tears on the twig",
+      "prompt": "Slow push in as the twig snags Lumo's paper side and the paper tears open along one seam. Lumo is a small mouthless cream paper lantern with one warm amber core; no face, no mouth. The flat paper ribbon stays a flat paper ribbon, never a tube. Silent, no speech, no audio.",
+      "guards": [
+        "Lumo stays mouthless.",
+        "Exactly one amber core."
+      ],
+      "state": {
+        "branch": "held",
+        "tear": "one seam tear",
+        "ribbon": "on body"
+      },
+      "engine": "Omni 1.2 Flash",
+      "aspect": "9:16",
+      "takes": 2,
+      "regenerations": 0,
+      "key_moment": true,
+      "end_still": "stills/LN04_end.png",
+      "props": [
+        "ribbon"
+      ],
+      "props_in_both_stills": [
+        "ribbon"
+      ]
+    },
+    {
+      "id": "LN05",
+      "start_still": "stills/LN05_start.png",
+      "camera_move": "tilt down",
+      "body_action": "Lumo dims and sags",
+      "prompt": "Slow tilt down as Lumo sags on the twig and its amber core dims. Lumo is a small mouthless cream paper lantern with one warm amber core; no face, no mouth. The flat paper ribbon stays a flat paper ribbon, never a tube. Silent, no speech, no audio.",
+      "guards": [
+        "Lumo stays mouthless.",
+        "Exactly one amber core."
+      ],
+      "state": {
+        "branch": "held",
+        "tear": "one seam tear",
+        "ribbon": "on body"
+      },
+      "engine": "Omni 1.2 Flash",
+      "aspect": "9:16",
+      "takes": 2,
+      "regenerations": 0,
+      "props": [
+        "ribbon"
+      ]
+    },
+    {
+      "id": "LN06",
+      "start_still": "stills/LN06_start.png",
+      "camera_move": "rack focus",
+      "body_action": "the ring calls from above",
+      "prompt": "Rack focus from Lumo up to the ring of lanterns glowing above the clouds. No markings on the other lanterns; they are plain paper. Silent, no speech, no audio.",
+      "guards": [
+        "Lumo stays mouthless.",
+        "Exactly one amber core."
+      ],
+      "state": {
+        "branch": "held",
+        "tear": "one seam tear",
+        "ribbon": "on body"
+      },
+      "engine": "Omni 1.2 Flash",
+      "aspect": "9:16",
+      "takes": 2,
+      "regenerations": 0,
+      "crowd": true
+    },
+    {
+      "id": "LN07",
+      "start_still": "stills/REL_start.png",
+      "camera_move": "pull back",
+      "body_action": "Lumo lets go of the twig",
+      "prompt": "Slow pull back as Lumo's flat paper ribbon slides off the twig and the lantern lifts free into the wind. Lumo is a small mouthless cream paper lantern with one warm amber core; no face, no mouth. Silent, no speech, no audio.",
+      "guards": [
+        "Lumo stays mouthless.",
+        "Exactly one amber core."
+      ],
+      "state": {
+        "branch": "released",
+        "tear": "one seam tear",
+        "ribbon": "trailing"
+      },
+      "engine": "Omni 1.2 Flash",
+      "aspect": "9:16",
+      "takes": 2,
+      "regenerations": 0,
+      "key_moment": true,
+      "end_still": "stills/REL_end.png",
+      "props": [
+        "ribbon"
+      ],
+      "props_in_both_stills": [
+        "ribbon"
+      ]
+    },
+    {
+      "id": "LN08",
+      "start_still": "stills/LN08_start.png",
+      "camera_move": "crane up",
+      "body_action": "Lumo rises through cloud",
+      "prompt": "Slow crane up beside Lumo as the lantern rises through thick cloud with its torn seam glowing. Lumo is a small mouthless cream paper lantern with one warm amber core; no face, no mouth. The flat paper ribbon stays a flat paper ribbon, never a tube. Silent, no speech, no audio.",
+      "guards": [
+        "Lumo stays mouthless.",
+        "Exactly one amber core."
+      ],
+      "state": {
+        "branch": "released",
+        "tear": "one seam tear",
+        "ribbon": "trailing"
+      },
+      "engine": "Omni 1.2 Flash",
+      "aspect": "9:16",
+      "takes": 2,
+      "regenerations": 0,
+      "props": [
+        "ribbon"
+      ]
+    },
+    {
+      "id": "LN09",
+      "start_still": "stills/LN09_start.png",
+      "camera_move": "orbit",
+      "body_action": "Lumo joins the ring",
+      "prompt": "Slow orbit around the ring of lanterns as Lumo drifts into the one empty place. No markings on the other lanterns; they are plain paper. Silent, no speech, no audio.",
+      "guards": [
+        "Lumo stays mouthless.",
+        "Exactly one amber core."
+      ],
+      "state": {
+        "branch": "released",
+        "tear": "one seam tear",
+        "ribbon": "trailing"
+      },
+      "engine": "Omni 1.2 Flash",
+      "aspect": "9:16",
+      "takes": 2,
+      "regenerations": 0,
+      "crowd": true
+    }
+  ],
+  "hardest_shot": "LN09",
+  "generation_order": [
+    "LN09",
+    "LN07",
+    "LN04",
+    "LN01",
+    "LN02",
+    "LN03",
+    "LN05",
+    "LN06",
+    "LN08"
+  ],
+  "approvals": {
+    "storyboard": null,
+    "script": null,
+    "cut": null,
+    "caption": null
+  },
+  "caption": ""
+}

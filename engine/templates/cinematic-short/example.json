@@ -1,0 +1,32 @@
+{
+  "title": "LANTERN",
+  "clips": [
+    {"shot": "LN01", "src": "clips/LN01_B.mp4", "in": 0.20, "out": 4.00},
+    {"shot": "LN02", "src": "clips/LN02_A.mp4", "in": 0.40, "out": 4.30, "zoom": [1.0, 1.04]},
+    {"shot": "LN03", "src": "clips/LN03_A.mp4", "in": 0.00, "out": 3.60},
+    {"shot": "LN04-rip", "src": "clips/LN04_rip_B.mp4", "in": 0.30, "out": 4.10},
+    {"shot": "LN05", "src": "clips/LN05_A.mp4", "in": 0.25, "out": 3.90},
+    {"shot": "LN06", "src": "clips/LN06_B.mp4", "in": 0.00, "out": 3.70},
+    {"shot": "LN07-release", "src": "clips/REL_B.mp4", "in": 0.20, "out": 4.20},
+    {"shot": "LN08", "src": "clips/LN08_A.mp4", "in": 0.30, "out": 3.80},
+    {"shot": "LN09-ring", "src": "clips/LN09_B.mp4", "in": 0.00, "out": 5.00, "fade_out": 0.6}
+  ],
+  "black_tail": 0.15,
+  "cards": [
+    {"png": "cards/title.png", "in": 0.30, "out": 2.40, "fade": 0.35},
+    {"png": "cards/quote.png", "in": 29.40, "out": 34.10, "fade": 0.35}
+  ],
+  "glow": [
+    {"t": 26.60, "dur": 0.9, "amount": 0.6, "sigma": 28}
+  ],
+  "audio": {
+    "music": {"file": "music/lantern_score_v2.mp3", "t": 0.0, "swell_at": 26.6, "swell_in_file": 31.0,
+              "gain_db": -16, "fade_in": 1.2, "fade_out": 1.6, "duck_db": 0},
+    "sfx": [
+      {"file": "sfx/paper_tear.mp3", "t": 13.10, "gain_db": -10},
+      {"file": "sfx/whoosh_up.mp3", "t": 26.55, "gain_db": -12}
+    ],
+    "silence": [[24.9, 26.5]]
+  },
+  "loudness": {"target": -14, "tp": -2.0, "limit": 0.79}
+}

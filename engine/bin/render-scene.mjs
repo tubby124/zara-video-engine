@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { detectCapabilities } from './capabilities.mjs';
 import { resolveThemeVisualMeta } from './contract-check.mjs';
 import { lipsyncWithFal } from './lipsync-fal.mjs';
+import { generateCinematicAudio } from './cinematic-audio.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = resolve(__dirname, '..');
@@ -903,6 +904,37 @@ async function renderOverlayPngsWithCdp(chromeBin, tasks) {
   }
 }
 
+export function resolveFootageTrim(scene) {
+  const inMs = scene?.media?.footage_in_ms;
+  const outMs = scene?.media?.footage_out_ms;
+  const startS = Number.isInteger(inMs) && inMs >= 0
+    ? inMs / 1000
+    : (Number(scene?.video_start_s) || 0);
+  const clipDurS = Number.isInteger(outMs) && outMs > (Number.isInteger(inMs) ? inMs : 0)
+    ? (outMs - (Number.isInteger(inMs) ? inMs : 0)) / 1000
+    : null;
+  return { startS, clipDurS };
+}
+
+export function buildSplitFilterComplex({
+  layout = 'split_top',
+  eqFilter = 'eq=contrast=1:saturation=1',
+  fadeIn = '',
+  hasPip = false,
+  trimFilter = '',
+}) {
+  const primaryChain = trimFilter
+    ? `[0:v]${trimFilter},scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setsar=1[p]`
+    : `[0:v]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setsar=1[p]`;
+  const secondaryChain = `[1:v]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,setsar=1[s]`;
+  const stackOrder = layout === 'split_bottom' ? '[s][p]' : '[p][s]';
+  const stackChain = `${stackOrder}vstack=inputs=2,${eqFilter}${fadeIn}[bg]`;
+  const tail = hasPip
+    ? `[4:v]scale=320:320:force_original_aspect_ratio=increase,crop=320:320,setsar=1,format=rgba[piprgb];[5:v]format=gray[pipm];[piprgb][pipm]alphamerge[bubble];[bg][bubble]overlay=W-w-44:430:shortest=1[bgpip];[bgpip][2:v]overlay=0:0:shortest=1,format=yuv420p[v]`
+    : `[bg][2:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
+  return `${primaryChain};${secondaryChain};${stackChain};${tail}`;
+}
+
 async function synthesizeElevenLabsAudio({
   text,
   voiceId,
@@ -913,17 +945,26 @@ async function synthesizeElevenLabsAudio({
   ffmpegBin,
   ffprobeBin,
   model = 'eleven_multilingual_v2',
+  voiceSettings = {},
   apiBase = process.env.ELEVENLABS_API_BASE || 'https://api.elevenlabs.io/v1',
 }) {
   const base = apiBase.replace(/\/$/, '');
   const tsUrl = `${base}/text-to-speech/${encodeURIComponent(voiceId)}/with-timestamps?output_format=mp3_44100_192`;
-  const payload = JSON.stringify({
+  const stability = typeof voiceSettings.stability === 'number' ? voiceSettings.stability : 0.45;
+  const similarityBoost = typeof voiceSettings.similarity_boost === 'number' ? voiceSettings.similarity_boost : 0.8;
+  const style = typeof voiceSettings.style === 'number' ? voiceSettings.style : 0.2;
+  const speed = typeof voiceSettings.speed === 'number'
+    ? Math.min(1.3, Math.max(0.7, voiceSettings.speed))
+    : 1.0;
+
+  let modelUsed = model || 'eleven_multilingual_v2';
+  const makePayload = (m) => JSON.stringify({
     text,
-    model_id: model,
+    model_id: m,
     voice_settings: {
-      stability: 0.45,
-      similarity_boost: 0.8,
-      style: 0.2,
+      stability,
+      similarity_boost: similarityBoost,
+      style,
       use_speaker_boost: true,
     },
   });
@@ -935,8 +976,22 @@ async function synthesizeElevenLabsAudio({
       'content-type': 'application/json',
       accept: 'application/json',
     },
-    body: payload,
+    body: makePayload(modelUsed),
   });
+
+  // Fallback from eleven_v3 to eleven_multilingual_v2 on 400/422 (matches audio_elevenlabs.py)
+  if (!res.ok && modelUsed === 'eleven_v3' && (res.status === 400 || res.status === 422)) {
+    modelUsed = 'eleven_multilingual_v2';
+    res = await fetch(tsUrl, {
+      method: 'POST',
+      headers: {
+        'xi-api-key': apiKey,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: makePayload(modelUsed),
+    });
+  }
 
   const mp3Path = join(workDir, `scene-${sceneN}.mp3`);
   let words = [];
@@ -958,7 +1013,7 @@ async function synthesizeElevenLabsAudio({
             'content-type': 'application/json',
             accept: 'audio/mpeg',
           },
-          body: payload,
+          body: makePayload(modelUsed),
         });
       }
       if (!res.ok) {
@@ -970,12 +1025,61 @@ async function synthesizeElevenLabsAudio({
     writeFileSync(mp3Path, audioBuf);
   }
 
-  runOrThrow(ffmpegBin, ['-y', '-i', mp3Path, '-ar', '48000', '-ac', '2', outWav], `Convert ElevenLabs audio scene ${sceneN}`);
+  const speedArgs = Math.abs(speed - 1.0) > 0.005 ? ['-af', `atempo=${speed.toFixed(3)}`] : [];
+  runOrThrow(ffmpegBin, ['-y', '-i', mp3Path, ...speedArgs, '-ar', '48000', '-ac', '2', outWav], `Convert ElevenLabs audio scene ${sceneN}`);
   const dur = probeDuration(ffprobeBin, outWav);
+  if (words.length > 0 && Math.abs(speed - 1.0) > 0.005) {
+    words = words.map((w) => ({
+      text: w.text,
+      start: Number((w.start / speed).toFixed(3)),
+      end: Number((w.end / speed).toFixed(3)),
+    }));
+  }
   if (words.length === 0) {
     words = distributeWordTimings(text, Math.max(dur, 1));
   }
-  return { backend: 'elevenlabs', duration: Math.max(dur, 1), words };
+  return { backend: 'elevenlabs', model_used: modelUsed, duration: Math.max(dur, 1), words };
+}
+
+function synthesizeKokoroAudio({ scene, storyboard, outWav, workDir, ffmpegBin, ffprobeBin, caps }) {
+  const voiceScript = join(ENGINE_ROOT, 'pipeline', 'voice.py');
+  if (!existsSync(voiceScript) || !caps.tools.python?.available || !caps.modes.voice_kokoro) {
+    return null;
+  }
+  const projDir = join(workDir, `kokoro-scene-${scene.n}`);
+  mkdirSync(projDir, { recursive: true });
+  const shotId = `scene_${scene.n}`;
+  const miniBoard = {
+    voice: {
+      provider: 'kokoro',
+      voice: storyboard.voice?.voice_id || 'af_heart',
+      speed: typeof storyboard.voice?.settings?.speed === 'number' ? storyboard.voice.settings.speed : 1.0,
+    },
+    shots: [{ id: shotId, narration: scene.script }],
+  };
+  writeFileSync(join(projDir, 'storyboard.json'), JSON.stringify(miniBoard, null, 2), 'utf8');
+  const res = spawnSync(
+    caps.tools.python.path || 'python3',
+    [voiceScript, projDir, caps.tools.kokoro.models_dir],
+    { encoding: 'utf8', timeout: 60_000 },
+  );
+  const rawWav = join(projDir, 'voice', `${shotId}.wav`);
+  if (res.status !== 0 || !existsSync(rawWav)) {
+    return null;
+  }
+  runOrThrow(ffmpegBin, ['-y', '-i', rawWav, '-ar', '48000', '-ac', '2', outWav], `Convert Kokoro audio scene ${scene.n}`);
+  const dur = probeDuration(ffprobeBin, outWav);
+  let words = [];
+  const voiceJsonPath = join(projDir, 'voice', 'voice.json');
+  if (existsSync(voiceJsonPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(voiceJsonPath, 'utf8'));
+      words = parsed?.shots?.[shotId]?.words || [];
+    } catch {}
+  }
+  const finalDur = Math.max(dur, scene.seconds);
+  if (words.length === 0) words = distributeWordTimings(scene.script, finalDur);
+  return { backend: 'kokoro', model_used: 'kokoro-v1.1', duration: finalDur, words };
 }
 
 async function synthesizeSceneAudio({ scene, storyboard, outWav, workDir, ffmpegBin, ffprobeBin, caps }) {
@@ -997,9 +1101,15 @@ async function synthesizeSceneAudio({ scene, storyboard, outWav, workDir, ffmpeg
       sceneN: scene.n,
       ffmpegBin,
       ffprobeBin,
+      model: storyboard.voice.model_id || 'eleven_multilingual_v2',
+      voiceSettings: storyboard.voice.settings || {},
     });
     const dur = el.duration >= 1.5 ? Number((el.duration + 0.35).toFixed(2)) : Math.max(el.duration, scene.seconds);
-    return { backend: 'elevenlabs', duration: dur, words: el.words };
+    return { backend: 'elevenlabs', model_used: el.model_used, duration: dur, words: el.words };
+  }
+  if (storyboard.voice?.provider === 'kokoro' && caps.modes.voice_kokoro) {
+    const kokoroRes = synthesizeKokoroAudio({ scene, storyboard, outWav, workDir, ffmpegBin, ffprobeBin, caps });
+    if (kokoroRes) return kokoroRes;
   }
   if (caps.tools.macos_say?.available) {
     const aiffPath = outWav.replace(/\.wav$/, '.aiff');
@@ -1007,14 +1117,14 @@ async function synthesizeSceneAudio({ scene, storyboard, outWav, workDir, ffmpeg
     runOrThrow(ffmpegBin, ['-y', '-i', aiffPath, '-ar', '48000', '-ac', '2', outWav], `Convert audio scene ${scene.n}`);
     const dur = probeDuration(ffprobeBin, outWav);
     const finalDur = Math.max(dur, scene.seconds);
-    return { backend: 'macos_say_draft', duration: finalDur, words: distributeWordTimings(scene.script, finalDur) };
+    return { backend: 'macos_say_draft', model_used: null, duration: finalDur, words: distributeWordTimings(scene.script, finalDur) };
   }
   runOrThrow(ffmpegBin, [
     '-y', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
     '-t', String(scene.seconds),
     outWav,
   ], `Silent audio scene ${scene.n}`);
-  return { backend: 'ffmpeg_silence_fallback', duration: scene.seconds, words: distributeWordTimings(scene.script, scene.seconds) };
+  return { backend: 'ffmpeg_silence_fallback', model_used: null, duration: scene.seconds, words: distributeWordTimings(scene.script, scene.seconds) };
 }
 
 function buildSceneOverlayTimeline({ scene, totalScenes, storyboard = {}, styleProfile, words, totalDur, workDir, hasPip = false }) {
@@ -1120,10 +1230,13 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
   }
 
   // 2. Synthesize audio for all scenes first (gives exact durations & word timings)
-  let voiceBackend = 'kokoro';
+  let voiceBackend = 'ffmpeg_silence_fallback';
+  let voiceModelUsed = null;
   const totalScenes = storyboard.scenes.length;
   const preparedScenes = [];
   const allOverlayTasks = [];
+  const sceneStartTimes = {};
+  let timelineCursor = 0;
 
   for (const scene of storyboard.scenes) {
     const wavPath = join(workDir, `scene-${scene.n}.wav`);
@@ -1136,9 +1249,11 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
       ffprobeBin,
       caps,
     });
-    voiceBackend =
-      storyboard.voice?.provider === 'kokoro' && caps.modes.voice_kokoro ? 'kokoro' : audioInfo.backend;
+    voiceBackend = audioInfo.backend;
+    voiceModelUsed = audioInfo.model_used ?? null;
     const dur = audioInfo.duration;
+    sceneStartTimes[scene.n] = Number(timelineCursor.toFixed(3));
+    timelineCursor += dur;
     const hasVideoClip = Boolean(scene.video_clip && existsSync(scene.video_clip));
     const hasBgImage = !hasVideoClip && Boolean(scene.background_image && existsSync(scene.background_image));
     const hasPip = (hasVideoClip || hasBgImage) && Boolean(scene.pip_video && existsSync(scene.pip_video));
@@ -1160,6 +1275,21 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     }
 
     preparedScenes.push({ scene, wavPath, dur, hasVideoClip, hasBgImage, hasPip, overlayConcatPath });
+  }
+
+  // 2b. Optional ElevenLabs cinematic SFX + music_v1 generation (approved storyboard only)
+  let cinematicAudio = null;
+  if (
+    (storyboard.audio?.sfx?.length || storyboard.audio?.music) &&
+    process.env.ELEVENLABS_API_KEY
+  ) {
+    cinematicAudio = generateCinematicAudio({
+      storyboard,
+      workDir,
+      includeVo: false,
+      sceneStartTimes,
+      totalDurationS: timelineCursor,
+    });
   }
 
   // 3. Batch-render all transparent animated-caption PNGs via a single Chrome CDP session
@@ -1246,9 +1376,58 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
       ? `[3:v]scale=320:320:force_original_aspect_ratio=increase,crop=320:320,setsar=1,format=rgba[piprgb];[4:v]format=gray[pipm];[piprgb][pipm]alphamerge[bubble];[bg][bubble]overlay=W-w-44:430:shortest=1[bgpip];[bgpip][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`
       : `[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[v]`;
 
-    if (hasVideoClip) {
-      const startArgs = Number(scene.video_start_s) > 0 ? ['-ss', String(scene.video_start_s)] : [];
-      const filterComplex = `[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,${eqFilter}${fadeIn}[bg];${compositeTail}`;
+    const layout = scene.media?.layout || 'full';
+    const isSplit = (layout === 'split_top' || layout === 'split_bottom') && (hasVideoClip || hasBgImage);
+
+    if (isSplit) {
+      const { startS, clipDurS } = resolveFootageTrim(scene);
+      const startArgs = hasVideoClip && startS > 0 ? ['-ss', startS.toFixed(3)] : [];
+      const trimFilter = hasVideoClip && clipDurS !== null
+        ? `trim=duration=${clipDurS.toFixed(3)},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${Math.max(0, dur - clipDurS + 0.5).toFixed(2)}`
+        : '';
+      let secondaryPath = scene.secondary_media_path && existsSync(scene.secondary_media_path)
+        ? scene.secondary_media_path
+        : null;
+      let secondaryIsVideo = Boolean(secondaryPath && /\.(mp4|mov|webm|mkv)$/i.test(secondaryPath));
+      if (!secondaryPath) {
+        const cardHtml = join(workDir, `scene-${scene.n}-split-card.html`);
+        const cardPng = join(workDir, `scene-${scene.n}-split-card.png`);
+        writeFileSync(cardHtml, buildSceneHtml({ scene, totalScenes, storyboard, styleProfile }), 'utf8');
+        renderHtmlToPng(chromeBin, cardHtml, cardPng);
+        secondaryPath = cardPng;
+        secondaryIsVideo = false;
+      }
+      const primaryInputs = hasVideoClip
+        ? ['-stream_loop', '-1', ...startArgs, '-i', scene.video_clip]
+        : ['-loop', '1', '-i', scene.background_image];
+      const secondaryInputs = secondaryIsVideo
+        ? ['-stream_loop', '-1', '-i', secondaryPath]
+        : ['-loop', '1', '-i', secondaryPath];
+      const filterComplex = buildSplitFilterComplex({ layout, eqFilter, fadeIn, hasPip, trimFilter });
+      runOrThrow(ffmpegBin, [
+        '-y',
+        ...primaryInputs,
+        ...secondaryInputs,
+        '-f', 'concat', '-safe', '0', '-i', overlayConcatPath,
+        '-i', wavPath,
+        ...pipInputs,
+        '-filter_complex', filterComplex,
+        '-map', '[v]',
+        '-map', '3:a',
+        '-t', dur.toFixed(2),
+        '-r', '30',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+        '-c:a', 'aac', '-b:a', '128k',
+        '-shortest',
+        segPath,
+      ], `Encode split (${layout}) segment ${scene.n}`);
+    } else if (hasVideoClip) {
+      const { startS, clipDurS } = resolveFootageTrim(scene);
+      const startArgs = startS > 0 ? ['-ss', startS.toFixed(3)] : [];
+      const trimPrefix = clipDurS !== null
+        ? `trim=duration=${clipDurS.toFixed(3)},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${Math.max(0, dur - clipDurS + 0.5).toFixed(2)},`
+        : '';
+      const filterComplex = `[0:v]${trimPrefix}scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,${eqFilter}${fadeIn}[bg];${compositeTail}`;
       runOrThrow(ffmpegBin, [
         '-y',
         '-stream_loop', '-1', ...startArgs, '-i', scene.video_clip,
@@ -1319,17 +1498,60 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
   ], 'Concatenate video-raw.mp4');
 
   const isAudioV3 = storyboard.audio_master === 'audio_v3';
-  if (storyboard.music_path && existsSync(storyboard.music_path)) {
-    const rawDur = Math.max(1, probeDuration(ffprobeBin, rawVideoPath));
-    const musicVol = typeof storyboard.music_volume === 'number' ? storyboard.music_volume : (isAudioV3 ? 0.20 : 0.10);
+  const cinematicMusicPath = cinematicAudio?.manifest?.music?.path && existsSync(cinematicAudio.manifest.music.path)
+    ? cinematicAudio.manifest.music.path
+    : null;
+  const effectiveMusicPath = storyboard.music_path && existsSync(storyboard.music_path)
+    ? storyboard.music_path
+    : cinematicMusicPath;
+  const effectiveSfx = (cinematicAudio?.manifest?.sfx || []).filter((s) => s?.file && existsSync(s.file));
+
+  let audioStageVideoPath = rawVideoPath;
+  if (effectiveSfx.length > 0) {
+    const sfxVideoPath = join(workDir, 'video-sfx.mp4');
+    const sfxInputs = [];
+    const sfxFilters = ['[0:a]volume=1.0[base_a]'];
+    const mixLabels = ['[base_a]'];
+    for (let i = 0; i < effectiveSfx.length; i++) {
+      const sfx = effectiveSfx[i];
+      const delayMs = Math.max(0, Math.round((Number(sfx.t) || 0) * 1000));
+      sfxInputs.push('-i', sfx.file);
+      const inIdx = i + 1;
+      sfxFilters.push(`[${inIdx}:a]adelay=${delayMs}|${delayMs},volume=0.65[sfx_${i}]`);
+      mixLabels.push(`[sfx_${i}]`);
+    }
+    sfxFilters.push(`${mixLabels.join('')}amix=inputs=${mixLabels.length}:duration=first:dropout_transition=2[sfx_out]`);
+    runOrThrow(ffmpegBin, [
+      '-y',
+      '-i', rawVideoPath,
+      ...sfxInputs,
+      '-filter_complex', sfxFilters.join(';'),
+      '-map', '0:v',
+      '-map', '[sfx_out]',
+      '-c:v', 'copy',
+      '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', '192k',
+      sfxVideoPath,
+    ], 'Mix ElevenLabs SFX cues');
+    rmSync(rawVideoPath, { force: true });
+    audioStageVideoPath = sfxVideoPath;
+  }
+
+  if (effectiveMusicPath) {
+    const rawDur = Math.max(1, probeDuration(ffprobeBin, audioStageVideoPath));
+    const duckDb = cinematicAudio?.manifest?.music?.duck_db;
+    const duckVol = typeof duckDb === 'number' ? Number(Math.pow(10, duckDb / 20).toFixed(3)) : null;
+    const musicVol = typeof storyboard.music_volume === 'number'
+      ? storyboard.music_volume
+      : (duckVol ?? (isAudioV3 ? 0.20 : 0.10));
     const fadeOutAt = Math.max(0, rawDur - 1.2).toFixed(2);
-    const filterComplex = isAudioV3
+    const useSidechain = isAudioV3 || Boolean(cinematicMusicPath);
+    const filterComplex = useSidechain
       ? `[0:a]asplit=2[vo_mix][vo_sc];[1:a]volume=${musicVol},afade=t=in:st=0:d=0.4,afade=t=out:st=${fadeOutAt}:d=1.2[music_pre];[music_pre][vo_sc]sidechaincompress=threshold=0.02:ratio=4:attack=20:release=320[music_duck];[vo_mix][music_duck]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14.5:TP=-1.5:LRA=7[aout]`
       : `[0:a]volume=1.0[va];[1:a]volume=${musicVol},afade=t=in:st=0:d=0.4,afade=t=out:st=${fadeOutAt}:d=1.2[ma];[va][ma]amix=inputs=2:duration=first:dropout_transition=2[aout]`;
     runOrThrow(ffmpegBin, [
       '-y',
-      '-i', rawVideoPath,
-      '-stream_loop', '-1', '-i', storyboard.music_path,
+      '-i', audioStageVideoPath,
+      '-stream_loop', '-1', '-i', effectiveMusicPath,
       '-filter_complex', filterComplex,
       '-map', '0:v',
       '-map', '[aout]',
@@ -1337,21 +1559,21 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
       '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', '192k',
       '-movflags', '+faststart',
       videoPath,
-    ], isAudioV3 ? 'Mix Audio V3 sidechain music bed' : 'Mix background music bed');
-    rmSync(rawVideoPath, { force: true });
+    ], useSidechain ? 'Mix Audio V3 sidechain music bed' : 'Mix background music bed');
+    rmSync(audioStageVideoPath, { force: true });
   } else if (isAudioV3) {
     runOrThrow(ffmpegBin, [
       '-y',
-      '-i', rawVideoPath,
+      '-i', audioStageVideoPath,
       '-af', 'loudnorm=I=-14.5:TP=-1.5:LRA=7',
       '-c:v', 'copy',
       '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', '192k',
       '-movflags', '+faststart',
       videoPath,
     ], 'Master Audio V3 loudness');
-    rmSync(rawVideoPath, { force: true });
+    rmSync(audioStageVideoPath, { force: true });
   } else {
-    renameSync(rawVideoPath, videoPath);
+    renameSync(audioStageVideoPath, videoPath);
   }
 
   // 6. Verify Frame 0 is clean (non-black)
@@ -1382,6 +1604,11 @@ export async function renderStoryboard({ storyboard, styleProfile, outDir }) {
     style_id: styleProfile.style_id,
     voice_provider: storyboard.voice.provider,
     voice_backend: voiceBackend,
+    voice_model_used: voiceModelUsed,
+    cinematic_audio: {
+      sfx_count: effectiveSfx.length,
+      music_generated: Boolean(cinematicMusicPath),
+    },
     pip_lipsync: wantsPipLipsync && anyPip
       ? { enabled: true, provider: 'fal-latentsync', model: process.env.FAL_LIPSYNC_MODEL || 'fal-ai/latentsync' }
       : { enabled: false, provider: null, model: null },

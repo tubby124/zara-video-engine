@@ -1,3 +1,4 @@
+# Derived from ContentSkills fork tubby124/contentskills@bb05037 (AGPL-3.0-only).
 """Stage 1b (paid): narrate a storyboard with an ElevenLabs voice. Spends ElevenLabs credits.
 Writes projects/<name>/voice/<shot>.wav and voice/voice.json (durations + word timings), like voice.py.
 
@@ -7,23 +8,36 @@ Writes projects/<name>/voice/<shot>.wav and voice/voice.json (durations + word t
 Storyboard: "voice": {"provider": "elevenlabs", "voice": "<voice id>", "speed": 1.3, "model": "eleven_multilingual_v2",
                       "stability": 0.45, "similarity": 0.8, "style": 0.2}
 "speed" is applied afterwards with ffmpeg atempo (pitch kept), so any speed works; word timings are scaled to match.
-Key: ELEVENLABS_API_KEY in the environment, or in .env.local at the repository root (ELEVENLABS_API_KEY=...). It is never printed.
+Key: ELEVENLABS_API_KEY in the environment, or in .env.local at the repository root (ELEVENLABS_API_KEY=...), then the macOS Keychain service elevenlabs-api. It is never printed.
 """
 import base64, json, os, subprocess, sys, tempfile, urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-API = 'https://api.elevenlabs.io/v1'
+API = os.environ.get('ELEVENLABS_API_BASE', 'https://api.elevenlabs.io/v1').rstrip('/')
 
 
 def api_key():
-    if os.environ.get('ELEVENLABS_API_KEY'): return os.environ['ELEVENLABS_API_KEY'].strip()
+    key = os.environ.get('ELEVENLABS_API_KEY', '').strip()
+    if key:
+        return key
     env = ROOT / '.env.local'
     if env.exists():
         for line in env.read_text().splitlines():
             k, _, v = line.partition('=')
-            if k.strip().removeprefix('export ').strip() == 'ELEVENLABS_API_KEY': return v.strip().strip('"\'')
-    sys.exit('No ElevenLabs key: set ELEVENLABS_API_KEY or add ELEVENLABS_API_KEY=... to .env.local')
+            if k.strip().removeprefix('export ').strip() == 'ELEVENLABS_API_KEY':
+                key = v.strip().strip('"\'').strip()
+                if key:
+                    return key
+    if sys.platform == 'darwin':
+        try:
+            result = subprocess.run(['security', 'find-generic-password', '-s', 'elevenlabs-api', '-w'],
+                                    capture_output=True, text=True)
+            if result.returncode == 0 and result.stdout.strip():
+                return result.stdout.strip()
+        except OSError:
+            pass
+    sys.exit('No ElevenLabs key found in ELEVENLABS_API_KEY, .env.local or macOS Keychain (elevenlabs-api)')
 
 
 def call(path, body=None):
