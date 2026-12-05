@@ -7,7 +7,8 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname, join, resolve, sep } from 'node:path';
+import { isIP } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { validateStoryboardContract, validateStyleProfileContract } from '../engine/bin/contract-check.mjs';
@@ -42,7 +43,168 @@ export function getRunnerId() {
   return `runner_${hash}`;
 }
 
-async function postJson(url, token, body, fetchFn = fetch) {
+const ALLOWED_MEDIA_EXTS = new Set([
+  '.mp4', '.mov', '.webm', '.mkv', '.m4v',
+  '.png', '.jpg', '.jpeg', '.webp',
+  '.wav', '.mp3', '.m4a',
+]);
+
+const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
+const DEFAULT_MEDIA_TIMEOUT_MS = 60_000;
+const MAX_REDIRECT_HOPS = 5;
+
+function parseIpv4Parts(ip) {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return nums;
+}
+
+function isPrivateIpv4(parts) {
+  const [a, b] = parts;
+  if (a === 0) return true; // 0.0.0.0/8 unspecified
+  if (a === 10) return true; // 10.0.0.0/8 RFC1918
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  return false;
+}
+
+function extractMappedIpv4(host) {
+  // Handle ::ffff:a.b.c.d and Node URL-normalized ::ffff:7f00:1 / ::ffff:a9fe:a9fe
+  if (!host.startsWith('::ffff:')) return null;
+  const rest = host.slice('::ffff:'.length);
+  const dotted = parseIpv4Parts(rest);
+  if (dotted) return dotted;
+  const hexParts = rest.split(':');
+  if (hexParts.length === 2 && hexParts.every((p) => /^[0-9a-f]{1,4}$/i.test(p))) {
+    const hi = parseInt(hexParts[0], 16);
+    const lo = parseInt(hexParts[1], 16);
+    return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
+  }
+  return null;
+}
+
+function isPrivateOrLoopbackHost(rawHost) {
+  const host = String(rawHost || '').replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata'
+  ) {
+    return true;
+  }
+
+  const ipVer = isIP(host);
+  if (ipVer === 4) {
+    const parts = parseIpv4Parts(host);
+    return !parts || isPrivateIpv4(parts);
+  }
+  if (ipVer === 6) {
+    if (host === '::1' || host === '::' || host === '0:0:0:0:0:0:0:1' || host === '0:0:0:0:0:0:0:0') {
+      return true;
+    }
+    const mapped = extractMappedIpv4(host);
+    if (mapped) return isPrivateIpv4(mapped);
+    // fe80::/10 link-local, fc00::/7 unique local (fc00..fdff)
+    const firstHextet = parseInt(host.split(':')[0] || '0', 16);
+    if ((firstHextet & 0xffc0) === 0xfe80) return true;
+    if ((firstHextet & 0xfe00) === 0xfc00) return true;
+  }
+  return false;
+}
+
+export function validateRemoteUrl(rawUrl, { allowPrivateHosts = false, allowedOrigins = [], errorCode = 'MEDIA_URL_BLOCKED' } = {}) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    throw Object.assign(new Error(`${errorCode}: URL is empty`), { code: errorCode });
+  }
+  let urlObj;
+  try {
+    urlObj = new URL(rawUrl.trim());
+  } catch {
+    throw Object.assign(new Error(`${errorCode}: invalid URL`), { code: errorCode });
+  }
+  if (urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') {
+    throw Object.assign(new Error(`${errorCode}: unsupported protocol '${urlObj.protocol}'`), { code: errorCode });
+  }
+  if (urlObj.username || urlObj.password) {
+    throw Object.assign(new Error(`${errorCode}: credentials in URL are forbidden`), { code: errorCode });
+  }
+  const allowed = Array.isArray(allowedOrigins) && allowedOrigins.includes(urlObj.origin);
+  if (!allowPrivateHosts && !allowed && isPrivateOrLoopbackHost(urlObj.hostname)) {
+    throw Object.assign(new Error(`${errorCode}: private or loopback host '${urlObj.hostname}' is blocked`), { code: errorCode });
+  }
+  return urlObj;
+}
+
+function shouldAttachBearer(urlObj, token, serverOrigin) {
+  return Boolean(
+    token &&
+    serverOrigin &&
+    urlObj.origin === serverOrigin &&
+    /\/runner\/jobs\//.test(urlObj.pathname),
+  );
+}
+
+function assertInsideDir(baseDir, targetPath, errorCode = 'MEDIA_INVALID') {
+  const resolvedBase = resolve(baseDir);
+  const resolvedTarget = resolve(targetPath);
+  if (resolvedTarget !== resolvedBase && !resolvedTarget.startsWith(resolvedBase + sep)) {
+    throw Object.assign(new Error(`${errorCode}: resolved path escapes target directory`), { code: errorCode });
+  }
+  return resolvedTarget;
+}
+
+async function fetchWithSafeRedirects(
+  rawUrl,
+  init = {},
+  {
+    allowPrivateHosts = false,
+    allowedOrigins = [],
+    serverOrigin = null,
+    token = null,
+    maxRedirects = MAX_REDIRECT_HOPS,
+    timeoutMs = DEFAULT_MEDIA_TIMEOUT_MS,
+    fetchFn = fetch,
+    errorCode = 'MEDIA_URL_BLOCKED',
+  } = {},
+) {
+  let currentUrl = rawUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const urlObj = validateRemoteUrl(currentUrl, { allowPrivateHosts, allowedOrigins, errorCode });
+    const headers = { ...(init.headers || {}) };
+    delete headers.authorization;
+    delete headers.Authorization;
+    if (shouldAttachBearer(urlObj, token, serverOrigin)) {
+      headers.authorization = `Bearer ${token}`;
+    }
+    const res = await fetchFn(urlObj.toString(), {
+      ...init,
+      headers,
+      redirect: 'manual',
+      signal: init.signal || AbortSignal.timeout(timeoutMs),
+    });
+    if (res && res.status >= 300 && res.status < 400) {
+      const location = res.headers?.get?.('location');
+      if (!location) return res;
+      if (hop === maxRedirects) {
+        throw Object.assign(new Error(`${errorCode}: exceeded ${maxRedirects} redirect hops`), { code: errorCode });
+      }
+      currentUrl = new URL(location, urlObj).toString();
+      continue;
+    }
+    return res;
+  }
+  throw Object.assign(new Error(`${errorCode}: redirect loop`), { code: errorCode });
+}
+
+async function postJson(url, token, body, fetchFn = fetch, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
   const res = await fetchFn(url, {
     method: 'POST',
     headers: {
@@ -50,23 +212,33 @@ async function postJson(url, token, body, fetchFn = fetch) {
       authorization: `Bearer ${token}`,
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(timeoutMs),
   });
   return res;
 }
 
-async function putFile(url, filePath, contentType, token = null, fetchFn = fetch) {
+async function putFile(
+  url,
+  filePath,
+  contentType,
+  token = null,
+  fetchFn = fetch,
+  { serverOrigin = null, timeoutMs = DEFAULT_MEDIA_TIMEOUT_MS } = {},
+) {
+  const urlObj = new URL(url);
   const data = readFileSync(filePath);
   const headers = {
     'content-type': contentType,
     'content-length': String(data.byteLength),
   };
-  if (token && /\/runner\/jobs\//.test(url)) {
+  if (shouldAttachBearer(urlObj, token, serverOrigin)) {
     headers.authorization = `Bearer ${token}`;
   }
   const res = await fetchFn(url, {
     method: 'PUT',
     headers,
     body: data,
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
     throw new Error(`Upload failed (${res.status}) for ${contentType}`);
@@ -78,7 +250,6 @@ async function putFile(url, filePath, contentType, token = null, fetchFn = fetch
     const parsed = JSON.parse(text);
     if (parsed.upload_id) return parsed.upload_id;
   } catch {}
-  const urlObj = new URL(url);
   return urlObj.pathname.split('/').filter(Boolean).pop() || `upl_${Date.now()}`;
 }
 
@@ -87,12 +258,16 @@ function guessMediaExt(item, contentType) {
   if (ct.includes('video/mp4')) return '.mp4';
   if (ct.includes('video/quicktime')) return '.mov';
   if (ct.includes('video/webm')) return '.webm';
+  if (ct.includes('video/x-matroska')) return '.mkv';
   if (ct.includes('image/png')) return '.png';
   if (ct.includes('image/webp')) return '.webp';
   if (ct.includes('image/jpeg')) return '.jpg';
+  if (ct.includes('audio/wav') || ct.includes('audio/x-wav')) return '.wav';
+  if (ct.includes('audio/mpeg')) return '.mp3';
+  if (ct.includes('audio/mp4')) return '.m4a';
   try {
-    const ext = extname(new URL(item.url).pathname);
-    if (ext && /^[.][A-Za-z0-9]{2,5}$/.test(ext)) return ext.toLowerCase();
+    const ext = extname(new URL(item.url).pathname).toLowerCase();
+    if (ext && ALLOWED_MEDIA_EXTS.has(ext)) return ext;
   } catch {}
   return item.role === 'still' ? '.jpg' : '.mp4';
 }
@@ -101,6 +276,10 @@ export async function downloadClaimMedia({
   media = [],
   jobDir,
   token = null,
+  serverOrigin = null,
+  allowPrivateHosts = false,
+  allowedOrigins = [],
+  timeoutMs = DEFAULT_MEDIA_TIMEOUT_MS,
   maxTotalBytes = 2 * 1024 * 1024 * 1024,
   fetchFn = fetch,
 }) {
@@ -109,53 +288,86 @@ export async function downloadClaimMedia({
   mkdirSync(mediaDir, { recursive: true });
   let totalBytes = 0;
   const downloaded = [];
+  const writtenPaths = [];
 
-  for (let i = 0; i < media.length; i++) {
-    const item = media[i];
-    if (!item || typeof item.url !== 'string' || !item.url) {
-      throw Object.assign(new Error(`MEDIA_INVALID: media[${i}] missing url`), { code: 'MEDIA_INVALID' });
-    }
-    const headers = {};
-    if (token && /\/runner\/jobs\//.test(item.url)) {
-      headers.authorization = `Bearer ${token}`;
-    }
-    const res = await fetchFn(item.url, { method: 'GET', headers });
-    if (!res.ok) {
-      throw Object.assign(
-        new Error(`MEDIA_DOWNLOAD_FAILED: HTTP ${res.status} for asset ${item.asset_id || i}`),
-        { code: 'MEDIA_DOWNLOAD_FAILED' },
+  try {
+    for (let i = 0; i < media.length; i++) {
+      const item = media[i];
+      if (!item || typeof item.url !== 'string' || !item.url) {
+        throw Object.assign(new Error(`MEDIA_INVALID: media[${i}] missing url`), { code: 'MEDIA_INVALID' });
+      }
+      if (item.scene_n !== undefined && item.scene_n !== null && (!Number.isSafeInteger(item.scene_n) || item.scene_n < 0)) {
+        throw Object.assign(new Error(`MEDIA_INVALID: media[${i}] invalid scene_n`), { code: 'MEDIA_INVALID' });
+      }
+      const res = await fetchWithSafeRedirects(
+        item.url,
+        { method: 'GET' },
+        {
+          allowPrivateHosts,
+          allowedOrigins,
+          serverOrigin,
+          token,
+          timeoutMs,
+          fetchFn,
+          errorCode: 'MEDIA_URL_BLOCKED',
+        },
       );
-    }
-    const buf = Buffer.from(await res.arrayBuffer());
-    totalBytes += buf.byteLength;
-    if (totalBytes > maxTotalBytes) {
-      throw Object.assign(
-        new Error(`MEDIA_TOO_LARGE: downloaded media exceeded ${maxTotalBytes} byte cap`),
-        { code: 'MEDIA_TOO_LARGE' },
-      );
-    }
-    const actualSha = createHash('sha256').update(buf).digest('hex');
-    if (item.sha256) {
-      const expectedSha = String(item.sha256).replace(/^sha256:/i, '').toLowerCase();
-      if (actualSha !== expectedSha) {
+      if (!res.ok) {
         throw Object.assign(
-          new Error(`MEDIA_INTEGRITY: sha256 mismatch for asset ${item.asset_id || i}`),
-          { code: 'MEDIA_INTEGRITY' },
+          new Error(`MEDIA_DOWNLOAD_FAILED: HTTP ${res.status} for asset ${item.asset_id || i}`),
+          { code: 'MEDIA_DOWNLOAD_FAILED' },
         );
       }
+      const clHeader = res.headers?.get?.('content-length');
+      const cl = clHeader !== null && clHeader !== undefined && clHeader !== '' ? Number(clHeader) : NaN;
+      if (Number.isFinite(cl) && cl > 0 && totalBytes + cl > maxTotalBytes) {
+        throw Object.assign(
+          new Error(`MEDIA_TOO_LARGE: media content-length exceeds ${maxTotalBytes} byte cap`),
+          { code: 'MEDIA_TOO_LARGE' },
+        );
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      totalBytes += buf.byteLength;
+      if (totalBytes > maxTotalBytes) {
+        throw Object.assign(
+          new Error(`MEDIA_TOO_LARGE: downloaded media exceeded ${maxTotalBytes} byte cap`),
+          { code: 'MEDIA_TOO_LARGE' },
+        );
+      }
+      const actualSha = createHash('sha256').update(buf).digest('hex');
+      if (item.sha256) {
+        const expectedSha = String(item.sha256).replace(/^sha256:/i, '').toLowerCase();
+        if (actualSha !== expectedSha) {
+          throw Object.assign(
+            new Error(`MEDIA_INTEGRITY: sha256 mismatch for asset ${item.asset_id || i}`),
+            { code: 'MEDIA_INTEGRITY' },
+          );
+        }
+      }
+      const safeAsset = String(item.asset_id || `asset_${i}`).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60);
+      const safeRole = String(item.role || 'media').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 32) || 'media';
+      const ext = guessMediaExt(item, res.headers?.get?.('content-type') || '');
+      const localPath = assertInsideDir(
+        mediaDir,
+        join(mediaDir, `s${item.scene_n ?? 0}-${safeRole}-${safeAsset}${ext}`),
+        'MEDIA_INVALID',
+      );
+      writeFileSync(localPath, buf);
+      writtenPaths.push(localPath);
+      downloaded.push({
+        ...item,
+        localPath,
+        bytes: buf.byteLength,
+        sha256: actualSha,
+      });
     }
-    const safeAsset = String(item.asset_id || `asset_${i}`).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60);
-    const ext = guessMediaExt(item, res.headers?.get?.('content-type') || '');
-    const localPath = join(mediaDir, `s${item.scene_n ?? 0}-${item.role || 'media'}-${safeAsset}${ext}`);
-    writeFileSync(localPath, buf);
-    downloaded.push({
-      ...item,
-      localPath,
-      bytes: buf.byteLength,
-      sha256: actualSha,
-    });
+    return downloaded;
+  } catch (err) {
+    for (const p of writtenPaths) {
+      try { rmSync(p, { force: true }); } catch {}
+    }
+    throw err;
   }
-  return downloaded;
 }
 
 export function applyDownloadedMediaToStoryboard(storyboard, downloaded = []) {
@@ -221,6 +433,10 @@ export async function downloadPipVideos({
   storyboard,
   jobDir,
   token = null,
+  serverOrigin = null,
+  allowPrivateHosts = false,
+  allowedOrigins = [],
+  timeoutMs = DEFAULT_MEDIA_TIMEOUT_MS,
   maxTotalBytes = 1024 * 1024 * 1024,
   fetchFn = fetch,
   logFn = () => {},
@@ -233,40 +449,68 @@ export async function downloadPipVideos({
   mkdirSync(mediaDir, { recursive: true });
   const localByUrl = new Map();
   const downloaded = [];
+  const writtenPaths = [];
   let totalBytes = 0;
 
-  for (const url of plan.uniqueUrls) {
-    const headers = {};
-    if (token && /\/runner\/jobs\//.test(url)) {
-      headers.authorization = `Bearer ${token}`;
-    }
-    const res = await fetchFn(url, { method: 'GET', headers });
-    if (!res.ok) {
-      throw Object.assign(
-        new Error(`PIP_DOWNLOAD_FAILED: HTTP ${res.status} for pip_video_url`),
-        { code: 'PIP_DOWNLOAD_FAILED' },
+  try {
+    for (const url of plan.uniqueUrls) {
+      const sceneN = url === plan.globalUrl
+        ? null
+        : [...plan.sceneUrls.entries()].find(([, u]) => u === url)?.[0];
+      if (sceneN !== null && sceneN !== undefined && (!Number.isSafeInteger(sceneN) || sceneN <= 0)) {
+        throw Object.assign(new Error(`PIP_INVALID: invalid scene.n '${sceneN}'`), { code: 'PIP_INVALID' });
+      }
+      const res = await fetchWithSafeRedirects(
+        url,
+        { method: 'GET' },
+        {
+          allowPrivateHosts,
+          allowedOrigins,
+          serverOrigin,
+          token,
+          timeoutMs,
+          fetchFn,
+          errorCode: 'PIP_URL_BLOCKED',
+        },
       );
+      if (!res.ok) {
+        throw Object.assign(
+          new Error(`PIP_DOWNLOAD_FAILED: HTTP ${res.status} for pip_video_url`),
+          { code: 'PIP_DOWNLOAD_FAILED' },
+        );
+      }
+      const clHeader = res.headers?.get?.('content-length');
+      const cl = clHeader !== null && clHeader !== undefined && clHeader !== '' ? Number(clHeader) : NaN;
+      if (Number.isFinite(cl) && cl > 0 && totalBytes + cl > maxTotalBytes) {
+        throw Object.assign(
+          new Error(`MEDIA_TOO_LARGE: pip_video_url content-length exceeded ${maxTotalBytes} byte cap`),
+          { code: 'MEDIA_TOO_LARGE' },
+        );
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.byteLength === 0) {
+        throw Object.assign(new Error('PIP_DOWNLOAD_FAILED: pip_video_url returned an empty body'), { code: 'PIP_DOWNLOAD_FAILED' });
+      }
+      totalBytes += buf.byteLength;
+      if (totalBytes > maxTotalBytes) {
+        throw Object.assign(
+          new Error(`MEDIA_TOO_LARGE: pip_video_url downloads exceeded ${maxTotalBytes} byte cap`),
+          { code: 'MEDIA_TOO_LARGE' },
+        );
+      }
+      const ext = guessMediaExt({ url, role: 'pip' }, res.headers?.get?.('content-type') || '');
+      const fileName = sceneN === null || sceneN === undefined ? `pip-source${ext}` : `scene-${sceneN}-pip${ext}`;
+      const localPath = assertInsideDir(mediaDir, join(mediaDir, fileName), 'PIP_INVALID');
+      writeFileSync(localPath, buf);
+      writtenPaths.push(localPath);
+      localByUrl.set(url, localPath);
+      downloaded.push({ url, localPath, bytes: buf.byteLength, scene_n: sceneN ?? 0 });
     }
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.byteLength === 0) {
-      throw Object.assign(new Error('PIP_DOWNLOAD_FAILED: pip_video_url returned an empty body'), { code: 'PIP_DOWNLOAD_FAILED' });
+  } catch (err) {
+    for (const p of writtenPaths) {
+      try { rmSync(p, { force: true }); } catch {}
     }
-    totalBytes += buf.byteLength;
-    if (totalBytes > maxTotalBytes) {
-      throw Object.assign(
-        new Error(`MEDIA_TOO_LARGE: pip_video_url downloads exceeded ${maxTotalBytes} byte cap`),
-        { code: 'MEDIA_TOO_LARGE' },
-      );
-    }
-    const ext = guessMediaExt({ url, role: 'pip' }, res.headers?.get?.('content-type') || '');
-    const sceneN = url === plan.globalUrl
-      ? null
-      : [...plan.sceneUrls.entries()].find(([, u]) => u === url)?.[0];
-    const fileName = sceneN === null || sceneN === undefined ? `pip-source${ext}` : `scene-${sceneN}-pip${ext}`;
-    const localPath = join(mediaDir, fileName);
-    writeFileSync(localPath, buf);
-    localByUrl.set(url, localPath);
-    downloaded.push({ url, localPath, bytes: buf.byteLength, scene_n: sceneN ?? 0 });
+    throw err;
   }
 
   const copy = {
@@ -433,6 +677,7 @@ export async function runOnce({
   fetchFn = fetch,
   readSecretFn = readKeychainSecret,
   logFn = console.log,
+  allowPrivateHosts = false,
 }) {
   if (!['local', 'zara'].includes(keyMode)) {
     throw Object.assign(new Error(`INVALID_KEY_MODE: expected 'local' or 'zara', got '${keyMode}'`), {
@@ -447,6 +692,8 @@ export async function runOnce({
   }
 
   const base = serverUrl.replace(/\/$/, '');
+  const serverOrigin = new URL(base).origin;
+  const allowedOrigins = isPrivateOrLoopbackHost(new URL(base).hostname) ? [serverOrigin] : [];
   const claimBody = {
     ...(businessId ? { businessId } : {}),
     key_mode: keyMode,
@@ -471,6 +718,10 @@ export async function runOnce({
     proxy_token: proxyToken,
     media: claimMedia,
   } = claim;
+  // job_id becomes a folder under workRoot and a path segment in every job URL, so it must be a plain label.
+  if (typeof job_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(job_id)) {
+    throw Object.assign(new Error('INVALID_JOB_ID: claim returned an unsafe or missing job_id'), { code: 'INVALID_JOB_ID' });
+  }
   const resolvedBusinessId = businessId || storyboard?.business_id;
 
   let currentState = 'claimed';
@@ -543,6 +794,9 @@ export async function runOnce({
       media: claimMedia,
       jobDir,
       token,
+      serverOrigin,
+      allowPrivateHosts,
+      allowedOrigins,
       fetchFn,
     });
     const mediaStoryboard = applyDownloadedMediaToStoryboard(baseStoryboard, downloadedMedia);
@@ -550,6 +804,9 @@ export async function runOnce({
       storyboard: mediaStoryboard,
       jobDir,
       token,
+      serverOrigin,
+      allowPrivateHosts,
+      allowedOrigins,
       fetchFn,
       logFn,
     });
@@ -604,9 +861,9 @@ export async function runOnce({
     const manifest = await renderFn({ storyboard: effectiveStoryboard, styleProfile: style_profile, outDir: jobDir });
 
     await sendHeartbeat('uploading', 80);
-    const asset_upload_id = await putFile(video_upload_url, manifest.video_path, 'video/mp4', token, fetchFn);
-    const cover_upload_id = await putFile(cover_upload_url, manifest.cover_path, 'image/jpeg', token, fetchFn);
-    const contact_sheet_upload_id = await putFile(contact_sheet_upload_url, manifest.contact_sheet_path, 'image/jpeg', token, fetchFn);
+    const asset_upload_id = await putFile(video_upload_url, manifest.video_path, 'video/mp4', token, fetchFn, { serverOrigin });
+    const cover_upload_id = await putFile(cover_upload_url, manifest.cover_path, 'image/jpeg', token, fetchFn, { serverOrigin });
+    const contact_sheet_upload_id = await putFile(contact_sheet_upload_url, manifest.contact_sheet_path, 'image/jpeg', token, fetchFn, { serverOrigin });
 
     const completeBody = {
       asset_upload_id,
