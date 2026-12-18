@@ -28,6 +28,10 @@
       "backed": true
     },
     {
+      "id": "gold-karaoke",
+      "group": "Word highlight"
+    },
+    {
       "id": "one-word",
       "group": "Build-up"
     },

@@ -3,7 +3,7 @@
 // translucent ghost in a seeded scattered order (the kit's word build, redone here without a DOM), charcoal blocks.
 import {esc, bare, clamp, eachWord, activeIndex} from '/library/_shared/captions.js';
 
-const WHITE = '#f5f5f2', COAL = '#1c1c1e', INK = '#121213', GHOST = .3;
+const WHITE = '#f5f5f2', COAL = '#1c1c1e', INK = '#121213', GOLD = '#FFD43B', GHOST = .3;
 const hash = (n, seed = 0) => { const x = Math.sin(n * 127.1 + seed * 311.7 + 74.7) * 43758.5453; return x - Math.floor(x); };
 /** rank[i]: when letter i of an n-letter word builds (seeded scatter). */
 const ranks = (n, seed) => { const seq = [...Array(n).keys()].sort((a, b) => hash(a + 1, seed) - hash(b + 1, seed)), r = Array(n); seq.forEach((i, k) => { r[i] = k; }); return r; };
@@ -84,5 +84,14 @@ export const styles = [
     css: `.cap-coal-tab{bottom:15%;left:6%;right:6%;font:800 6.2cqw/1.5 Montserrat;color:${WHITE};text-transform:uppercase;letter-spacing:.02em}
           .cap-coal-tab span{display:inline-block;padding:.04em .22em;margin:0 .05em;background:${COAL};box-shadow:0 .06em .3em rgba(0,0,0,.35)}`,
     render: (p, t) => eachWord(p, t, (w, i, on, said) => { const q = said ? clamp((t - w.start) / .12) : 0; return `<span style="opacity:${said ? 1 : 0};clip-path:inset(0 ${((1 - q) * 100).toFixed(1)}% 0 0)">${esc(bare(w.text))}</span>`; }),
+  },
+  {
+    id: 'gold-karaoke', name: 'Gold karaoke', font: 'Montserrat',
+    description: 'High-retention mobile captions: 2 to 4 bold uppercase Montserrat words in crisp white with a clean dark outline/shadow, while the active spoken word pops in bright gold (#FFD43B). Pure deterministic function of (phrase, time).',
+    group: {maxWords: 4, maxChars: 20, pause: .35},
+    css: `.cap-gold-karaoke{bottom:12.5%;left:5%;right:5%;font:900 5.75cqw/1.08 Montserrat;color:#FFFFFF;text-transform:uppercase;letter-spacing:.01em;text-align:center}
+          .cap-gold-karaoke span{display:inline-block;padding:0 .09em;-webkit-text-stroke:.83cqw #0A0A0A;paint-order:stroke fill;stroke-linejoin:round;text-shadow:0 .46cqw 1.3cqw rgba(0,0,0,.65);transform-origin:center bottom}
+          .cap-gold-karaoke span.on{color:${GOLD};transform:scale(1.05);text-shadow:0 .5cqw 1.6cqw rgba(0,0,0,.8)}`,
+    render: (p, t) => eachWord(p, t, (w, i, on, said) => `<span class="${on ? 'on' : ''}" style="opacity:${said ? 1 : .95}">${esc(bare(w.text))}</span>`),
   },
 ];
