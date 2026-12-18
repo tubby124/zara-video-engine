@@ -186,14 +186,6 @@
    "piece": "overlays/realtor-cta",
    "description": "High-contrast top editorial CTA banner with brokerage compliance line. Props: keyword, sub, brand, y.",
    "over": true
-  },
-  {
-   "id": "progress-bar",
-   "name": "Progress bar",
-   "group": "Frame",
-   "piece": "overlays/progress-bar",
-   "description": "Sleek 8px full-width luxury gold scrub bar (#D4AF37 -> #FFD43B) with leading glow dot scrubbing 0% -> 100% over the Reel duration. Props: x, width, y, height, duration.",
-   "over": true
   }
  ]
 }
